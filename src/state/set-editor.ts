@@ -2,7 +2,7 @@ import { useCallback, useReducer } from 'react'
 import type { ArcName } from '@/sequencing/arc'
 
 // The editable state of a set, as plain ids: what's in it and in which order, what
-// the DJ locked in place and what sits on the bench. Features and display info live
+// the DJ pinned in place and what sits on the bench. Features and display info live
 // elsewhere and are joined by id, so undo never brings back stale analysis.
 //
 // Every edit is a pure function from one SetEdit to the next. Returning the same
@@ -14,32 +14,23 @@ export interface SetEdit {
   /** The energy arc `order` was built for. */
   arc: ArcName
   /** Tracks that keep their place when the set is rebuilt. */
-  locked: string[]
-  /** Tracks kept out of the set and out of rebuilds. */
+  pinned: string[]
+  /** Tracks the DJ took out, or left out before the first build. */
   benched: string[]
-  /** Opening/closing track chosen before the first build; they become locks. */
-  start?: string
-  end?: string
 }
 
-export const EMPTY_EDIT: SetEdit = { order: null, arc: 'journey', locked: [], benched: [] }
+export const EMPTY_EDIT: SetEdit = { order: null, arc: 'journey', pinned: [], benched: [] }
 
 const without = (list: string[], id: string) => list.filter((x) => x !== id)
 const including = (list: string[], id: string) => (list.includes(id) ? list : [...list, id])
 
-/** A fresh build or a rebuild. Pre-build start/end picks turn into locks. */
+/** A fresh build or a rebuild. */
 export function applyBuild(s: SetEdit, order: string[], arc: ArcName): SetEdit {
-  const keep = new Set([...s.locked, ...(s.start ? [s.start] : []), ...(s.end ? [s.end] : [])])
-  return {
-    order,
-    arc,
-    locked: order.filter((id) => keep.has(id)),
-    benched: s.benched.filter((id) => !order.includes(id)),
-  }
+  return { ...s, order, arc, pinned: s.pinned.filter((id) => order.includes(id)) }
 }
 
 /**
- * Move a track to where `targetId` is now. A hand-placed track is locked, so the
+ * Move a track to where `targetId` is now. A hand-placed track is pinned, so the
  * next rebuild respects it.
  */
 export function moveTo(s: SetEdit, id: string, targetId: string): SetEdit {
@@ -50,18 +41,18 @@ export function moveTo(s: SetEdit, id: string, targetId: string): SetEdit {
   const order = [...s.order]
   order.splice(from, 1)
   order.splice(to, 0, id)
-  return { ...s, order, locked: including(s.locked, id) }
+  return { ...s, order, pinned: including(s.pinned, id) }
 }
 
-export function toggleLock(s: SetEdit, id: string): SetEdit {
+export function togglePin(s: SetEdit, id: string): SetEdit {
   return {
     ...s,
-    locked: s.locked.includes(id) ? without(s.locked, id) : [...s.locked, id],
+    pinned: s.pinned.includes(id) ? without(s.pinned, id) : [...s.pinned, id],
   }
 }
 
-export function unlockAll(s: SetEdit): SetEdit {
-  return s.locked.length === 0 ? s : { ...s, locked: [] }
+export function unpinAll(s: SetEdit): SetEdit {
+  return s.pinned.length === 0 ? s : { ...s, pinned: [] }
 }
 
 /** Take a track out: it leaves the set at once and waits on the bench. */
@@ -70,24 +61,30 @@ export function bench(s: SetEdit, id: string): SetEdit {
   return {
     ...s,
     order: s.order && without(s.order, id),
-    locked: without(s.locked, id),
+    pinned: without(s.pinned, id),
     benched: [...s.benched, id],
-    start: s.start === id ? undefined : s.start,
-    end: s.end === id ? undefined : s.end,
   }
 }
 
-/** Back among the tracks a build may use, without placing it. */
+/** Before the first build: use a left-out track after all. */
 export function unbench(s: SetEdit, id: string): SetEdit {
   return s.benched.includes(id) ? { ...s, benched: without(s.benched, id) } : s
 }
 
-/** Put a benched or new track into the set at `index`; everything else stays in order. */
-export function insertAt(s: SetEdit, id: string, index: number): SetEdit {
-  if (!s.order || s.order.includes(id)) return s
+/**
+ * Add tracks to the set. `placed` is the order of the scored tracks including the new
+ * ones; tracks that have no analysis here aren't in it and keep their neighbour.
+ */
+export function addPlaced(s: SetEdit, placed: string[]): SetEdit {
+  if (!s.order) return s
   const order = [...s.order]
-  order.splice(index, 0, id)
-  return { ...s, order, benched: without(s.benched, id) }
+  placed.forEach((id, i) => {
+    if (order.includes(id)) return
+    const before = placed[i - 1]
+    order.splice(before === undefined ? 0 : order.indexOf(before) + 1, 0, id)
+  })
+  if (order.length === s.order.length) return s
+  return { ...s, order, benched: s.benched.filter((id) => !order.includes(id)) }
 }
 
 /** Back to the library with everything available, to build from scratch. */
@@ -95,27 +92,9 @@ export function startOver(s: SetEdit): SetEdit {
   return { ...EMPTY_EDIT, arc: s.arc }
 }
 
-/** Before the first build: choose (or clear) the opening/closing track. */
-export function toggleEdge(s: SetEdit, edge: 'start' | 'end', id: string): SetEdit {
-  const other = edge === 'start' ? 'end' : 'start'
-  return {
-    ...s,
-    [edge]: s[edge] === id ? undefined : id,
-    [other]: s[other] === id ? undefined : s[other],
-  }
-}
-
-/**
- * Positions a rebuild must hold, for `poolSize` tracks in total. A locked closing
- * track stays last even when the set grows.
- */
-export function lockedSlots(order: string[], locked: string[], poolSize: number) {
-  const slots = new Map<string, number>()
-  const last = order.length - 1
-  order.forEach((id, i) => {
-    if (locked.includes(id)) slots.set(id, i === last && i > 0 ? poolSize - 1 : i)
-  })
-  return slots
+/** Positions a rebuild must hold. */
+export function pinnedSlots(order: string[], pinned: string[]): Map<string, number> {
+  return new Map(order.flatMap((id, i) => (pinned.includes(id) ? [[id, i] as const] : [])))
 }
 
 // ── undo history ─────────────────────────────────────────────────────────────

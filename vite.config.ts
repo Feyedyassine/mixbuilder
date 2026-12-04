@@ -51,6 +51,8 @@ export default defineConfig({
       },
       {
         extends: true,
+        // Pre-bundled up front: discovering it mid-run reloads the page under the tests.
+        optimizeDeps: { include: ['@testing-library/react'] },
         test: {
           name: 'browser',
           include: ['src/**/*.browser.test.{ts,tsx}'],

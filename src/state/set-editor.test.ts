@@ -1,16 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import {
   EMPTY_EDIT,
+  addPlaced,
   applyBuild,
   bench,
   historyReducer,
-  insertAt,
-  lockedSlots,
   moveTo,
-  toggleEdge,
-  toggleLock,
+  startOver,
+  pinnedSlots,
+  togglePin,
   unbench,
-  unlockAll,
+  unpinAll,
   type EditHistory,
   type SetEdit,
 } from '@/state/set-editor'
@@ -18,53 +18,53 @@ import {
 const built = (patch: Partial<SetEdit> = {}): SetEdit => ({
   order: ['a', 'b', 'c', 'd'],
   arc: 'journey',
-  locked: [],
+  pinned: [],
   benched: [],
   ...patch,
 })
 
 describe('set edits', () => {
-  it('moves a track to the target’s place in both directions, and locks it', () => {
-    expect(moveTo(built(), 'd', 'a')).toMatchObject({ order: ['d', 'a', 'b', 'c'], locked: ['d'] })
-    expect(moveTo(built(), 'a', 'c')).toMatchObject({ order: ['b', 'c', 'a', 'd'], locked: ['a'] })
+  it('moves a track to the target’s place in both directions, and pins it', () => {
+    expect(moveTo(built(), 'd', 'a')).toMatchObject({ order: ['d', 'a', 'b', 'c'], pinned: ['d'] })
+    expect(moveTo(built(), 'a', 'c')).toMatchObject({ order: ['b', 'c', 'a', 'd'], pinned: ['a'] })
   })
 
   it('takes a track out at once, and puts it back where asked', () => {
-    const out = bench(built({ locked: ['b'] }), 'b')
-    expect(out).toMatchObject({ order: ['a', 'c', 'd'], locked: [], benched: ['b'] })
-    expect(insertAt(out, 'b', 2)).toMatchObject({ order: ['a', 'c', 'b', 'd'], benched: [] })
+    const out = bench(built({ pinned: ['b'] }), 'b')
+    expect(out).toMatchObject({ order: ['a', 'c', 'd'], pinned: [], benched: ['b'] })
+    expect(addPlaced(out, ['a', 'c', 'b', 'd'])).toMatchObject({
+      order: ['a', 'c', 'b', 'd'],
+      benched: [],
+    })
   })
 
-  it('turns the chosen opening and closing tracks into locks on the first build', () => {
-    let s = toggleEdge(EMPTY_EDIT, 'start', 'c')
-    s = toggleEdge(s, 'end', 'a')
-    s = applyBuild(s, ['c', 'b', 'a'], 'peak')
-    expect(s).toEqual({ order: ['c', 'b', 'a'], arc: 'peak', locked: ['c', 'a'], benched: [] })
+  it('adds several tracks, keeping unscored ones next to their neighbour', () => {
+    // 'gone' has no analysis in this browser, so the placement doesn't know about it.
+    const s = built({ order: ['a', 'gone', 'b'] })
+    expect(addPlaced(s, ['x', 'a', 'y', 'b', 'z']).order).toEqual(['x', 'a', 'y', 'gone', 'b', 'z'])
   })
 
-  it('never lets one track be both the opening and the closing one', () => {
-    const s = toggleEdge(toggleEdge(EMPTY_EDIT, 'start', 'a'), 'end', 'a')
-    expect([s.start, s.end]).toEqual([undefined, 'a'])
+  it('starts over with nothing pinned or left out', () => {
+    expect(startOver(built({ arc: 'peak', pinned: ['a'], benched: ['z'] }))).toEqual({
+      ...EMPTY_EDIT,
+      arc: 'peak',
+    })
   })
 
   it('returns the same object when nothing changes', () => {
     const s = built()
     expect(moveTo(s, 'a', 'a')).toBe(s)
-    expect(unlockAll(s)).toBe(s)
+    expect(unpinAll(s)).toBe(s)
     expect(unbench(s, 'a')).toBe(s)
-    expect(insertAt(s, 'a', 0)).toBe(s)
+    expect(addPlaced(s, ['a', 'b', 'c', 'd'])).toBe(s)
   })
 })
 
-describe('lockedSlots', () => {
-  it('holds locked positions', () => {
-    expect([...lockedSlots(['a', 'b', 'c'], ['b'], 3)]).toEqual([['b', 1]])
-  })
-
-  it('keeps a locked closing track last when the set grows', () => {
-    expect([...lockedSlots(['a', 'b', 'c'], ['a', 'c'], 5)]).toEqual([
+describe('pinnedSlots', () => {
+  it('holds each pinned track at its current position', () => {
+    expect([...pinnedSlots(['a', 'b', 'c'], ['c', 'a'])]).toEqual([
       ['a', 0],
-      ['c', 4],
+      ['c', 2],
     ])
   })
 })
@@ -88,12 +88,12 @@ describe('undo history', () => {
   })
 
   it('ignores edits that change nothing, and drops redo after a new edit', () => {
-    expect(commit(start, unlockAll)).toBe(start)
-    let h = commit(start, (s) => toggleLock(s, 'a'))
+    expect(commit(start, unpinAll)).toBe(start)
+    let h = commit(start, (s) => togglePin(s, 'a'))
     h = historyReducer(h, { type: 'undo' })
-    h = commit(h, (s) => toggleLock(s, 'b'))
+    h = commit(h, (s) => togglePin(s, 'b'))
     expect(h.future).toEqual([])
-    expect(h.present.locked).toEqual(['b'])
+    expect(h.present.pinned).toEqual(['b'])
   })
 
   it('forgets history when another set is opened', () => {

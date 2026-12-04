@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { toCamelot } from '@/analysis/camelot'
+import { keyOfCamelot, parseKeyInput, toCamelot } from '@/analysis/camelot'
 
 describe('toCamelot', () => {
   // Canonical Camelot wheel: all 24 keys.
@@ -52,4 +52,39 @@ describe('toCamelot', () => {
   it('returns empty for an unknown note', () => {
     expect(toCamelot('H', 'major')).toBe('')
   })
+})
+
+describe('keyOfCamelot', () => {
+  it('inverts toCamelot for all 24 codes', () => {
+    for (let n = 1; n <= 12; n++) {
+      for (const letter of ['A', 'B']) {
+        const k = keyOfCamelot(`${n}${letter}`)
+        expect(k && toCamelot(k.key, k.scale)).toBe(`${n}${letter}`)
+      }
+    }
+  })
+  it('rejects anything else', () => {
+    expect(keyOfCamelot('13A')).toBeNull()
+    expect(keyOfCamelot('')).toBeNull()
+  })
+})
+
+describe('parseKeyInput', () => {
+  it.each([
+    ['8a', '8A'],
+    [' 12B ', '12B'],
+    ['Am', '8A'],
+    ['a minor', '8A'],
+    ['C', '8B'],
+    ['F#m', '11A'],
+    ['Gbm', '11A'],
+    ['B♭', '6B'],
+    ['bb min', '3A'],
+    ['b', '1B'],
+    ['AM', '11B'],
+  ])('%s → %s', (input, expected) => expect(parseKeyInput(input)).toBe(expected))
+
+  it.each(['', 'H', '13A', '0B', 'fast', '8C'])('rejects %j', (input) =>
+    expect(parseKeyInput(input)).toBeNull(),
+  )
 })

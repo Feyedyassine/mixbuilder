@@ -1,3 +1,4 @@
+import { keyOfCamelot } from '@/analysis/camelot'
 import type { KeyFeatures, TrackFeatures } from '@/analysis/feature-schema'
 
 // Resolves a track's features through the cache layers before paying for analysis:
@@ -71,8 +72,14 @@ export function applyOverride(
   }
   const tempo =
     override.bpm !== undefined ? { ...features.tempo, bpm: override.bpm } : features.tempo
+  // A changed Camelot code implies the musical key, which exports such as Rekordbox use.
+  const implied =
+    override.camelot && override.camelot !== features.key.camelot
+      ? keyOfCamelot(override.camelot)
+      : null
   const key: KeyFeatures = {
     ...features.key,
+    ...implied,
     ...(override.key ? { key: override.key } : {}),
     ...(override.scale ? { scale: override.scale } : {}),
     ...(override.camelot ? { camelot: override.camelot } : {}),

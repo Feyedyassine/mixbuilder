@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bestInsertIndex, optimizeSet, type AnalyzedTrack } from '@/sequencing/sequencer'
+import { insertWhereBest, optimizeSet, type AnalyzedTrack } from '@/sequencing/sequencer'
 import { makeTrack } from '@/sequencing/fixtures'
 
 function rng(seed: number): () => number {
@@ -27,17 +27,6 @@ function genTracks(n: number, seed: number): AnalyzedTrack[] {
     }),
   }))
 }
-
-describe('optimizeSet — anchors', () => {
-  it('pins the start and end tracks', () => {
-    const tracks = genTracks(10, 1)
-    const set = optimizeSet(tracks, { startId: 't3', endId: 't7', seed: 5 })
-    expect(set.order[0]!.id).toBe('t3')
-    expect(set.order.at(-1)!.id).toBe('t7')
-    expect(set.order).toHaveLength(10)
-    expect(new Set(set.order.map((t) => t.id)).size).toBe(10) // no dup/drop
-  })
-})
 
 describe('optimizeSet — quality', () => {
   it('beats the greedy baseline across seeded playlists', () => {
@@ -144,29 +133,37 @@ describe('optimizeSet — held slots', () => {
   })
 })
 
-describe('bestInsertIndex', () => {
+describe('insertWhereBest', () => {
   const t = (id: string, bpm: number, camelot = '8A'): AnalyzedTrack => ({
     id,
     features: makeTrack({ bpm, camelot }),
   })
   const order = [t('a', 120), t('b', 122), t('c', 128), t('d', 130)]
+  const place = (extras: AnalyzedTrack[], pinned: string[] = []) =>
+    insertWhereBest(order, extras, { arc: 'warmup', pinned: new Set(pinned) }).join('')
 
   it('slots a track next to the ones it matches', () => {
-    expect(bestInsertIndex(order, t('x', 125), { arc: 'warmup' })).toBe(2)
+    expect(place([t('x', 125)])).toBe('abxcd')
   })
 
-  it('never splits two locked neighbours or displaces a locked first/last track', () => {
-    expect(bestInsertIndex(order, t('x', 125), { locked: new Set(['b', 'c']) })).not.toBe(2)
-    const ends = new Set(['a', 'd'])
+  it('places several at once and keeps the existing order', () => {
+    const result = place([t('x', 125), t('y', 121), t('z', 129)])
+    expect(result).toHaveLength(7)
+    expect(result.replace(/[xyz]/g, '')).toBe('abcd')
+  })
+
+  it('never splits two pinned neighbours or displaces a pinned first/last track', () => {
+    expect(place([t('x', 125)], ['b', 'c'])).toContain('bc')
     for (const bpm of [110, 140]) {
-      const at = bestInsertIndex(order, t('x', bpm), { locked: ends })
-      expect(at).toBeGreaterThan(0)
-      expect(at).toBeLessThan(4)
+      expect(place([t('x', bpm)], ['a', 'd'])).toMatch(/^a.*d$/)
     }
   })
 
-  it('appends when everything is locked', () => {
-    const all = new Set(['a', 'b', 'c', 'd'])
-    expect(bestInsertIndex(order, t('x', 125), { locked: all })).toBe(4)
+  it('appends when everything is pinned', () => {
+    expect(place([t('x', 125)], ['a', 'b', 'c', 'd'])).toBe('abcdx')
+  })
+
+  it('can fill an empty set', () => {
+    expect(insertWhereBest([], [t('x', 125), t('y', 126)])).toHaveLength(2)
   })
 })

@@ -116,7 +116,7 @@ export function SectionLegend() {
 export function KeyChip({ camelot, musicalKey }: { camelot: string; musicalKey?: string }) {
   return (
     <span
-      className="shrink-0 rounded px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums"
+      className="inline-block min-w-9 shrink-0 rounded px-1.5 py-0.5 text-center font-mono text-[11px] font-medium tabular-nums"
       style={{
         backgroundColor: camelotColorMuted(camelot),
         color: camelot ? camelotColor(camelot) : '#9ca3af',

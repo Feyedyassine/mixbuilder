@@ -9,21 +9,20 @@ import { defaultPoolSize } from '@/analysis/worker-pool'
 import { runWithConcurrency } from '@/lib/concurrency'
 import { useSavedSets } from '@/state/saved-sets'
 import {
+  addPlaced,
   applyBuild,
   bench,
-  insertAt,
-  lockedSlots,
   moveTo,
+  pinnedSlots,
   startOver,
-  toggleEdge,
-  toggleLock,
+  togglePin,
   unbench,
-  unlockAll,
+  unpinAll,
   useSetEditor,
   type SetEdit,
 } from '@/state/set-editor'
 import {
-  bestInsertIndex,
+  insertWhereBest,
   optimizeSet,
   sequenceInOrder,
   type AnalyzedTrack,
@@ -44,15 +43,12 @@ import BenchList, { type BenchRow } from '@/ui/BenchList'
 import Hero from '@/ui/Hero'
 import {
   HistoryButton,
-  LockButton,
-  MenuItem,
-  OverrideEditor,
-  Pill,
   Popover,
-  RowMenu,
+  RemoveButton,
   TrackCore,
-  TransitionConnector,
+  type Correction,
 } from '@/ui/builder-parts'
+import SetList, { type SetRow } from '@/ui/SetList'
 import { ui } from '@/ui/styles'
 import { ArcChart, SectionLegend } from '@/ui/track-visuals'
 import { playJunction, type PreviewHandle } from '@/ui/junction-preview'
@@ -96,8 +92,6 @@ export default function SetBuilder({
   // The state as last saved or opened; anything else counts as unsaved work.
   const [saved, setSaved] = useState<{ edit: SetEdit; name: string } | null>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
-  const [editingId, setEditingId] = useState<string | null>(null)
-  const [menuId, setMenuId] = useState<string | null>(null)
   const [exportOpen, setExportOpen] = useState(false)
   // A share link is a snapshot of one running order; `for` ties it to that order so
   // any rebuild/reorder naturally shows "Share" again instead of a stale link.
@@ -109,9 +103,6 @@ export default function SetBuilder({
   } | null>(null)
   const [shareOpen, setShareOpen] = useState(false)
   const [shareCopied, setShareCopied] = useState(false)
-  const [dragId, setDragId] = useState<string | null>(null)
-  const [dropId, setDropId] = useState<string | null>(null)
-  const [openJunction, setOpenJunction] = useState<string | null>(null)
   const previewRef = useRef<PreviewHandle | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const sets = useSavedSets()
@@ -157,12 +148,10 @@ export default function SetBuilder({
     [savedRefs, tracks],
   )
   const reserveIds = edit.order ? libraryIds.filter((id) => !edit.order!.includes(id)) : []
-  const isNew = (id: string) => !edit.benched.includes(id)
-  const newIds = reserveIds.filter((id) => isNew(id) && featuresOf(id))
-  /** What a (re)build works with: the set plus new tracks, never the bench. */
+  /** What a (re)build works with: what's in the set, or everything not left out. */
   const pool = built
-    ? [...built.order.map((t) => t.id), ...newIds]
-    : libraryIds.filter((id) => isNew(id) && featuresOf(id))
+    ? built.order.map((t) => t.id)
+    : libraryIds.filter((id) => featuresOf(id) && !edit.benched.includes(id))
 
   // How well each library track sits with the others, before the first build.
   const fitsById = useMemo(() => {
@@ -223,9 +212,8 @@ export default function SetBuilder({
       const opened: SetEdit = {
         order,
         arc: data.arc,
-        locked: (data.locked ?? []).filter((id) => inSet.has(id)),
-        // Files already loaded belong to other work: bench them, so a rebuild of this
-        // set doesn't pull them in uninvited.
+        pinned: (data.pinned ?? []).filter((id) => inSet.has(id)),
+        // Files already loaded belong to other work, so they aren't "new" to this set.
         benched: [
           ...new Set([
             ...(data.bench ?? []).map((t) => t.hash),
@@ -344,20 +332,14 @@ export default function SetBuilder({
     trackEvent('set_edited', { action: kind })
   }
 
-  const slots = built
-    ? lockedSlots(
-        built.order.map((t) => t.id),
-        edit.locked,
-        pool.length,
-      )
-    : new Map<string, number>()
-  const allLocked = hasSet && pool.length > 0 && slots.size === pool.length
+  const slots = pinnedSlots(built ? pool : [], edit.pinned)
+  const allPinned = hasSet && pool.length > 0 && slots.size === pool.length
 
   const buildSet = () => {
     if (pool.length < 2) return
     const result = optimizeSet(
       pool.map((id) => ({ id, features: featuresOf(id)! })),
-      hasSet ? { arc, slots } : { arc, startId: edit.start, endId: edit.end },
+      { arc, slots },
     )
     const order = result.order.map((t) => t.id)
     // Tracks we have no analysis for can't be scored; keep them where they were.
@@ -367,12 +349,10 @@ export default function SetBuilder({
     trackEvent('set_built', {
       track_count: pool.length,
       arc,
-      pinned_start: !!edit.start,
-      pinned_end: !!edit.end,
       rebuild: hasSet,
-      locked_count: slots.size,
+      pinned_count: slots.size,
     })
-    if (edit.arc === arc && edit.order?.every((id, i) => id === order[i]) && newIds.length === 0) {
+    if (edit.arc === arc && edit.order?.every((id, i) => id === order[i])) {
       setNotice({ text: 'Same result: this is already the best order I can find.' })
       return
     }
@@ -386,57 +366,57 @@ export default function SetBuilder({
     sets.setCurrentId(null)
   }
 
-  const moveTrack = (id: string, targetId: string | undefined) => {
-    if (!edit.order || !targetId || id === targetId) return
+  const moveTrack = (id: string, targetId: string) => {
+    if (!edit.order || id === targetId) return
     const place = edit.order.indexOf(targetId) + 1
     act(
       'move',
       (s) => moveTo(s, id, targetId),
-      edit.locked.length === 0
-        ? { text: `Locked at #${place}, so rebuilding won't move it.`, trackId: id }
+      // Explain the automatic pin once; after that the icon speaks for itself.
+      edit.pinned.length === 0
+        ? { text: `Pinned at #${place}, so Rebuild won't move it.`, trackId: id }
         : null,
     )
   }
 
-  const benchTrack = (id: string) =>
-    act('bench', (s) => bench(s, id), {
+  const takeOut = (id: string) =>
+    act('take_out', (s) => bench(s, id), {
       text: `Took “${titleOf(id)}” out of the set.`,
       undo: true,
     })
 
-  const addToSet = (id: string) => {
-    const features = featuresOf(id)
-    if (!features || !built || !edit.order) return
-    const at = bestInsertIndex(
-      built.order,
-      { id, features },
-      { arc: edit.arc, locked: new Set(edit.locked) },
-    )
-    const next = built.order[at]
-    const index = next ? edit.order.indexOf(next.id) : edit.order.length
-    act('add', (s) => insertAt(s, id, index), {
-      text: `Added “${titleOf(id)}” at #${index + 1}.`,
+  const addToSet = (ids: string[]) => {
+    if (!built) return
+    const extras = ids.flatMap((id): AnalyzedTrack[] => {
+      const features = featuresOf(id)
+      return features ? [{ id, features }] : []
+    })
+    const placed = insertWhereBest(built.order, extras, {
+      arc: edit.arc,
+      pinned: new Set(edit.pinned),
+    })
+    const only = extras.length === 1 ? extras[0]!.id : undefined
+    const position = only ? addPlaced(edit, placed).order!.indexOf(only) + 1 : 0
+    act(only ? 'add' : 'add_all', (s) => addPlaced(s, placed), {
+      text: only
+        ? `Added “${titleOf(only)}” at #${position}.`
+        : `Added ${extras.length} tracks where they fit best. Rebuild reorders everything.`,
       undo: true,
-      trackId: id,
+      trackId: only,
     })
   }
 
-  const correctTrack = async (id: string, bpmStr: string, camelotStr: string) => {
+  const correctTrack = async (id: string, { bpm, camelot }: Correction) => {
     const current = featuresOf(id)
     if (!current) return
-    let bpm = bpmStr.trim() ? Number(bpmStr) : current.tempo.bpm
-    if (!Number.isFinite(bpm)) bpm = current.tempo.bpm
-    const override = { bpm, camelot: camelotStr.trim() || current.key.camelot }
+    const override = {
+      bpm: bpm ?? current.tempo.bpm,
+      camelot: camelot ?? current.key.camelot,
+    }
     setAnalyses((p) => ({ ...p, [id]: applyOverride(current, override) }))
-    setEditingId(null)
     setShare(null) // a link made before the correction shows the old values
+    trackEvent('set_edited', { action: bpm === undefined ? 'correct_key' : 'correct_bpm' })
     await setOverride(id, override).catch(() => {})
-  }
-
-  const dropOn = (targetId: string) => {
-    if (dragId) moveTrack(dragId, targetId)
-    setDragId(null)
-    setDropId(null)
   }
 
   // ── save, preview, export, share ──────────────────────────────────────────
@@ -451,7 +431,7 @@ export default function SetBuilder({
     const name = setName.trim() || 'My set'
     await sets.save(
       serializeSet(
-        { arc: edit.arc, order: edit.order, locked: edit.locked, bench: reserveIds },
+        { arc: edit.arc, order: edit.order, pinned: edit.pinned, bench: reserveIds },
         refFor,
       ),
       name,
@@ -558,27 +538,33 @@ export default function SetBuilder({
         ? 'Add the same files again to hear previews.'
         : null
   const arcChanged = hasSet && arc !== edit.arc
-  const wantsRebuild = arcChanged || newIds.length > 0
 
-  const benchRows: BenchRow[] = reserveIds
-    .map((id): BenchRow => {
-      const a = analyses[id]
-      return {
-        id,
-        title: titleOf(id),
-        artist: display.get(id)?.artist,
-        cover: files.get(id)?.tags.cover,
-        features: featuresOf(id),
-        status: isFeatures(a)
-          ? 'ready'
-          : a === 'analyzing'
-            ? 'analyzing'
-            : a
-              ? 'failed'
-              : 'unavailable',
-        isNew: isNew(id),
-      }
-    })
+  const statusOf = (id: string) => {
+    const a = analyses[id]
+    if (isFeatures(a)) return undefined
+    if (a === 'analyzing') return 'analyzing…'
+    return a ? 'couldn’t analyze' : 'add the file again'
+  }
+  const rowBase = (id: string) => ({
+    id,
+    title: titleOf(id),
+    artist: display.get(id)?.artist,
+    cover: files.get(id)?.tags.cover,
+    features: featuresOf(id),
+    status: statusOf(id),
+  })
+  const transitionInto = new Map((built?.transitions ?? []).map((t) => [t.toId, t]))
+  const setRows = (edit.order ?? []).map((id): SetRow => {
+    const transition = transitionInto.get(id)
+    return {
+      ...rowBase(id),
+      pinned: edit.pinned.includes(id),
+      transition,
+      canPreview: !!transition && files.has(transition.fromId) && files.has(transition.toId),
+    }
+  })
+  const benchRows = reserveIds
+    .map((id): BenchRow => ({ ...rowBase(id), isNew: !edit.benched.includes(id) }))
     .sort((a, b) => Number(b.isNew) - Number(a.isNew))
 
   return (
@@ -633,16 +619,16 @@ export default function SetBuilder({
             <ArcPicker value={arc} onChange={setArc} />
           </div>
           <button
-            className={`${ui.build} ${wantsRebuild ? 'ring-2 ring-signal-400 ring-offset-2 ring-offset-neutral-950' : ''}`}
+            className={`${ui.build} ${arcChanged ? 'ring-2 ring-signal-400 ring-offset-2 ring-offset-neutral-950' : ''}`}
             onClick={buildSet}
-            disabled={busy || pool.length < 2 || allLocked}
+            disabled={busy || pool.length < 2 || allPinned}
             title={
               pool.length < 2
                 ? 'Add at least 2 analyzed tracks'
-                : allLocked
-                  ? 'Every track is locked. Unlock some to rebuild'
+                : allPinned
+                  ? 'Every track is pinned. Unpin some to rebuild'
                   : slots.size > 0
-                    ? 'Reorders everything except your locked tracks'
+                    ? 'Reorders everything except your pinned tracks'
                     : undefined
             }
           >
@@ -737,19 +723,19 @@ export default function SetBuilder({
               </div>
             </div>
           </div>
-          {(edit.locked.length > 0 || arcChanged) && (
+          {(edit.pinned.length > 0 || arcChanged) && (
             <p className="mb-2 flex flex-wrap items-baseline gap-x-2 text-xs text-neutral-400">
-              {edit.locked.length > 0 && (
+              {edit.pinned.length > 0 && (
                 <>
                   <span>
-                    {edit.locked.length} locked. Rebuild keeps{' '}
-                    {edit.locked.length === 1 ? 'it' : 'them'} in place.
+                    {edit.pinned.length} pinned. Rebuild keeps{' '}
+                    {edit.pinned.length === 1 ? 'it' : 'them'} in place.
                   </span>
                   <button
                     className="underline underline-offset-2 hover:text-neutral-200"
-                    onClick={() => act('unlock_all', unlockAll)}
+                    onClick={() => act('unpin_all', unpinAll)}
                   >
-                    Unlock all
+                    Unpin all
                   </button>
                 </>
               )}
@@ -767,168 +753,25 @@ export default function SetBuilder({
       )}
 
       {/* ── The set ─────────────────────────────────────────────── */}
-      {built && edit.order && edit.order.length > 0 && (
-        <ol
-          aria-label="Set"
-          className="rounded-xl border border-neutral-800 bg-neutral-900/95"
-          onDragLeave={(e) => {
-            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropId(null)
-          }}
-        >
-          {edit.order.map((id, i) => {
-            const order = edit.order!
-            const at = built.order.findIndex((t) => t.id === id)
-            const features = built.order[at]?.features
-            const tr = at > 0 ? built.transitions[at - 1] : undefined
-            const disp = display.get(id)
-            const locked = edit.locked.includes(id)
-            const below = dragId !== null && order.indexOf(dragId) < i
-            return (
-              <li key={id} className="border-t border-neutral-800/60 first:border-t-0">
-                {tr && (
-                  <TransitionConnector
-                    info={tr}
-                    open={openJunction === id}
-                    onToggle={() => setOpenJunction(openJunction === id ? null : id)}
-                    canPreview={files.has(tr.fromId) && files.has(tr.toId)}
-                    onPreview={() => previewJunction(tr)}
-                  />
-                )}
-                <div
-                  draggable
-                  onDragStart={(e) => {
-                    e.dataTransfer?.setData('text/plain', id) // Firefox won't drag without data
-                    setDragId(id)
-                  }}
-                  onDragOver={(e) => {
-                    e.preventDefault()
-                    if (dropId !== id) setDropId(id)
-                  }}
-                  onDrop={(e) => {
-                    e.preventDefault()
-                    dropOn(id)
-                  }}
-                  onDragEnd={() => {
-                    setDragId(null)
-                    setDropId(null)
-                  }}
-                  className={`group flex cursor-grab items-center gap-2 px-3 py-2 sm:gap-3 transition-colors active:cursor-grabbing ${
-                    dragId === id
-                      ? 'opacity-40'
-                      : notice?.trackId === id
-                        ? 'bg-signal-500/10'
-                        : 'hover:bg-neutral-800/70'
-                  } ${
-                    dragId && dropId === id && dragId !== id
-                      ? below
-                        ? 'shadow-[inset_0_-2px_0_#f5a623]'
-                        : 'shadow-[inset_0_2px_0_#f5a623]'
-                      : ''
-                  }`}
-                >
-                  <span className="w-5 shrink-0 text-right font-mono text-xs tabular-nums text-neutral-600">
-                    {i + 1}
-                  </span>
-                  <span className="hidden shrink-0 text-neutral-700 group-hover:text-neutral-500 sm:inline">
-                    ⠿
-                  </span>
-                  <TrackCore
-                    cover={files.get(id)?.tags.cover}
-                    title={disp?.title ?? id}
-                    artist={disp?.artist}
-                    features={features}
-                  />
-                  {!features && (
-                    <span className="shrink-0 font-mono text-xs text-neutral-500">
-                      {analyses[id] === 'analyzing' ? 'analyzing…' : 'add the file again'}
-                    </span>
-                  )}
-                  <LockButton
-                    locked={locked}
-                    title={disp?.title ?? id}
-                    onToggle={() => act(locked ? 'unlock' : 'lock', (s) => toggleLock(s, id))}
-                  />
-                  <RowMenu
-                    label={`More for ${disp?.title ?? id}`}
-                    open={menuId === id}
-                    onOpenToggle={() => setMenuId(menuId === id ? null : id)}
-                    onClose={() => setMenuId(null)}
-                  >
-                    {/* Up/down keep the menu open, to move several places in a row. */}
-                    {i > 0 && (
-                      <MenuItem onClick={() => moveTrack(id, order[i - 1])}>Move up</MenuItem>
-                    )}
-                    {i < order.length - 1 && (
-                      <MenuItem onClick={() => moveTrack(id, order[i + 1])}>Move down</MenuItem>
-                    )}
-                    {i > 0 && (
-                      <MenuItem
-                        onClick={() => {
-                          moveTrack(id, order[0])
-                          setMenuId(null)
-                        }}
-                      >
-                        Move to first
-                      </MenuItem>
-                    )}
-                    {i < order.length - 1 && (
-                      <MenuItem
-                        onClick={() => {
-                          moveTrack(id, order.at(-1))
-                          setMenuId(null)
-                        }}
-                      >
-                        Move to last
-                      </MenuItem>
-                    )}
-                    <MenuItem
-                      onClick={() => {
-                        act(locked ? 'unlock' : 'lock', (s) => toggleLock(s, id))
-                        setMenuId(null)
-                      }}
-                    >
-                      {locked ? 'Unlock' : 'Lock in place'}
-                    </MenuItem>
-                    <MenuItem
-                      onClick={() => {
-                        benchTrack(id)
-                        setMenuId(null)
-                      }}
-                    >
-                      Take out of the set
-                    </MenuItem>
-                    {features && (
-                      <MenuItem
-                        onClick={() => {
-                          setEditingId(id)
-                          setMenuId(null)
-                        }}
-                      >
-                        Correct BPM / key
-                      </MenuItem>
-                    )}
-                  </RowMenu>
-                </div>
-                {editingId === id && features && (
-                  <OverrideEditor
-                    bpm={features.tempo.bpm}
-                    camelot={features.key.camelot}
-                    onSave={(b, k) => void correctTrack(id, b, k)}
-                    onCancel={() => setEditingId(null)}
-                  />
-                )}
-              </li>
-            )
-          })}
-        </ol>
+      {setRows.length > 0 && (
+        <SetList
+          rows={setRows}
+          highlightId={notice?.trackId}
+          onMove={moveTrack}
+          onTogglePin={(id) =>
+            act(edit.pinned.includes(id) ? 'unpin' : 'pin', (s) => togglePin(s, id))
+          }
+          onRemove={takeOut}
+          onCorrect={(id, c) => void correctTrack(id, c)}
+          onPreview={previewJunction}
+        />
       )}
 
       {benchRows.length > 0 && (
         <BenchList
           rows={benchRows}
           onAdd={addToSet}
-          onSetAside={(id) => act('bench', (s) => bench(s, id))}
-          onInclude={(id) => act('unbench', (s) => unbench(s, id))}
+          onCorrect={(id, c) => void correctTrack(id, c)}
         />
       )}
 
@@ -936,79 +779,57 @@ export default function SetBuilder({
       {!hasSet && (
         <ol aria-label="Tracks" className="rounded-xl border border-neutral-800 bg-neutral-900/95">
           {libraryIds.map((id) => {
-            const disp = display.get(id)
-            const a = analyses[id]
+            const row = rowBase(id)
             const fit = fitsById.get(id)
-            const benched = edit.benched.includes(id)
-            const feats = isFeatures(a) ? a : undefined
-            const choose = (change: () => void) => () => {
-              change()
-              setMenuId(null)
-            }
+            const leftOut = edit.benched.includes(id)
             return (
-              <li
-                key={id}
-                className={`border-t border-neutral-800/60 first:border-t-0 ${benched ? 'opacity-45' : ''}`}
-              >
-                <div className="group flex items-center gap-2 px-3 py-2 sm:gap-3 transition-colors hover:bg-neutral-800/70">
-                  <TrackCore
-                    cover={files.get(id)?.tags.cover}
-                    title={disp?.title ?? id}
-                    artist={disp?.artist}
-                    features={feats}
-                    misfit={fit?.isMisfit ? fit.reasons.join('; ') : undefined}
-                  />
-                  {!feats &&
-                    (a === 'analyzing' ? (
-                      <span className="shrink-0 animate-pulse font-mono text-xs text-purple-400">
-                        analyzing…
-                      </span>
-                    ) : (
-                      <span className="shrink-0 font-mono text-xs text-neutral-500">
-                        {a && 'error' in a ? 'failed' : '…'}
-                      </span>
-                    ))}
-                  {feats && cachedIds.has(id) && (
-                    <span className="shrink-0 text-emerald-500" title="From cache">
-                      ⚡
-                    </span>
-                  )}
-                  {edit.start === id && <Pill>1st</Pill>}
-                  {edit.end === id && <Pill>last</Pill>}
-                  <RowMenu
-                    label={`More for ${disp?.title ?? id}`}
-                    open={menuId === id}
-                    onOpenToggle={() => setMenuId(menuId === id ? null : id)}
-                    onClose={() => setMenuId(null)}
+              <li key={id} className="border-t border-neutral-800/60 first:border-t-0">
+                <div className="group flex items-center gap-2 px-3 py-2 transition-colors hover:bg-neutral-800/70 sm:gap-3">
+                  <div
+                    className={`flex min-w-0 flex-1 items-center gap-2 sm:gap-3 ${leftOut ? 'opacity-40' : ''}`}
                   >
-                    <MenuItem onClick={choose(() => commit((s) => toggleEdge(s, 'start', id)))}>
-                      {edit.start === id ? '✓ ' : ''}Play first
-                    </MenuItem>
-                    <MenuItem onClick={choose(() => commit((s) => toggleEdge(s, 'end', id)))}>
-                      {edit.end === id ? '✓ ' : ''}Play last
-                    </MenuItem>
-                    <MenuItem
-                      onClick={choose(() =>
-                        commit((s) => (benched ? unbench(s, id) : bench(s, id))),
-                      )}
-                    >
-                      {benched ? 'Use in the set' : 'Leave out of the set'}
-                    </MenuItem>
-                    {feats && (
-                      <MenuItem onClick={choose(() => setEditingId(id))}>
-                        Correct BPM / key
-                      </MenuItem>
+                    <TrackCore
+                      cover={row.cover}
+                      title={row.title}
+                      artist={row.artist}
+                      features={row.features}
+                      misfit={fit?.isMisfit ? fit.reasons.join('; ') : undefined}
+                      onCorrect={(c) => void correctTrack(id, c)}
+                    />
+                    {row.status && (
+                      <span
+                        className={`shrink-0 font-mono text-xs ${
+                          analyses[id] === 'analyzing'
+                            ? 'animate-pulse text-purple-400'
+                            : 'text-neutral-500'
+                        }`}
+                      >
+                        {row.status}
+                      </span>
                     )}
-                  </RowMenu>
+                    {row.features && cachedIds.has(id) && (
+                      <span className="shrink-0 text-emerald-500" title="From cache">
+                        ⚡
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex w-16 shrink-0 justify-end">
+                    {leftOut ? (
+                      <button
+                        className={ui.ghost}
+                        onClick={() => act('use', (s) => unbench(s, id))}
+                        aria-label={`Use ${row.title} in the set`}
+                      >
+                        Use
+                      </button>
+                    ) : (
+                      <RemoveButton
+                        label={`Leave ${row.title} out`}
+                        onClick={() => act('leave_out', (s) => bench(s, id))}
+                      />
+                    )}
+                  </div>
                 </div>
-                {editingId === id && feats && (
-                  <OverrideEditor
-                    bpm={feats.tempo.bpm}
-                    camelot={feats.key.camelot}
-                    onSave={(b, k) => void correctTrack(id, b, k)}
-                    onCancel={() => setEditingId(null)}
-                  />
-                )}
               </li>
             )
           })}

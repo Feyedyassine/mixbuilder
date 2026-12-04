@@ -13,7 +13,7 @@ describe('serializeSet', () => {
   const refFor = (h: string) => toTrackRef(h, display.get(h), features)
 
   it('captures ordered hashes, display info, BPM/key and arc', () => {
-    const data = serializeSet({ arc: 'warmup', order: ['h1', 'h2'], locked: [], bench: [] }, refFor)
+    const data = serializeSet({ arc: 'warmup', order: ['h1', 'h2'], pinned: [], bench: [] }, refFor)
     expect(data).toEqual({
       version: 1,
       arc: 'warmup',
@@ -32,9 +32,9 @@ describe('serializeSet', () => {
     })
   })
 
-  it('keeps locks and the bench', () => {
-    const data = serializeSet({ arc: 'flat', order: ['h1'], locked: ['h1'], bench: ['h2'] }, refFor)
-    expect(data.locked).toEqual(['h1'])
+  it('keeps pins and the bench', () => {
+    const data = serializeSet({ arc: 'flat', order: ['h1'], pinned: ['h1'], bench: ['h2'] }, refFor)
+    expect(data.pinned).toEqual(['h1'])
     expect(data.bench?.map((t) => t.title)).toEqual(['Two'])
   })
 

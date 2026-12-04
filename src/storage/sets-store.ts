@@ -28,8 +28,8 @@ export interface SavedSetData {
   version: 1
   arc: ArcName
   tracks: SavedTrackRef[]
-  /** Hashes the DJ locked in place. Absent in sets saved before locks existed. */
-  locked?: string[]
+  /** Hashes the DJ pinned in place. Absent in sets saved before pins existed. */
+  pinned?: string[]
   /** Tracks kept aside for this set. */
   bench?: SavedTrackRef[]
 }
@@ -68,14 +68,14 @@ export function toTrackRef(
 }
 
 export function serializeSet(
-  set: { arc: ArcName; order: string[]; locked: string[]; bench: string[] },
+  set: { arc: ArcName; order: string[]; pinned: string[]; bench: string[] },
   refFor: (hash: string) => SavedTrackRef,
 ): SavedSetData {
   return {
     version: 1,
     arc: set.arc,
     tracks: set.order.map(refFor),
-    ...(set.locked.length ? { locked: set.locked } : {}),
+    ...(set.pinned.length ? { pinned: set.pinned } : {}),
     ...(set.bench.length ? { bench: set.bench.map(refFor) } : {}),
   }
 }

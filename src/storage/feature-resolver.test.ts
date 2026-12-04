@@ -75,6 +75,13 @@ describe('applyOverride', () => {
     expect(applyOverride(f, null)).toBe(f)
   })
 
+  it('keeps the musical key in step with a corrected Camelot code', () => {
+    const fixed = applyOverride(makeTrack({ key: 'C', scale: 'major', camelot: '8B' }), {
+      camelot: '11A',
+    })
+    expect(fixed.key).toMatchObject({ key: 'F#', scale: 'minor', camelot: '11A' })
+  })
+
   it('overrides BPM and key without mutating the input', () => {
     const f = features(124)
     const out = applyOverride(f, { bpm: 128, camelot: '9A' })

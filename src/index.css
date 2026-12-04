@@ -34,6 +34,13 @@
   }
 }
 
+/* ── Dragging a track (src/ui/use-drag-reorder.ts) ───────────────────────── */
+.dragging-track,
+.dragging-track * {
+  cursor: grabbing !important;
+  user-select: none;
+}
+
 /* ── Camelot wheel (src/ui/CamelotWheel.tsx) ─────────────────────────────── */
 @keyframes wheel-in {
   from {

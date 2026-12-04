@@ -1,53 +1,120 @@
-import { useState, type ReactNode } from 'react'
+import { type ReactNode } from 'react'
+import { parseKeyInput } from '@/analysis/camelot'
 import type { TrackFeatures } from '@/analysis/feature-schema'
 import type { TransitionInfo } from '@/sequencing/sequencer'
+import EditableValue from '@/ui/EditableValue'
 import { KeyChip, SectionWaveform, TrackCover } from '@/ui/track-visuals'
 
 // Building blocks for the builder's track lists: the shared row content, the
-// junction between two tracks, and the small menus and buttons on a row.
+// junction between two tracks, and the small buttons on a row.
 
+/** A BPM and/or Camelot key the DJ typed in. */
+export interface Correction {
+  bpm?: number
+  camelot?: string
+}
+
+const parseBpm = (text: string) => {
+  const n = Number(text.trim().replace(',', '.'))
+  return n >= 40 && n <= 250 ? Math.round(n * 10) / 10 : null
+}
+
+/**
+ * Cover, title, artist, key and BPM. With `onCorrect`, key and BPM can be clicked and
+ * retyped. Phones put key, BPM and artist under the title, so the title gets the width.
+ */
 export function TrackCore({
   cover,
   title,
   artist,
   features,
   misfit,
+  badge,
+  onCorrect,
 }: {
   cover?: string
   title: string
   artist?: string
   features?: TrackFeatures
   misfit?: string
+  /** Short tag next to the title, e.g. "New". */
+  badge?: string
+  onCorrect?: (correction: Correction) => void
 }) {
+  const key = features && (
+    <KeyChip camelot={features.key.camelot} musicalKey={onCorrect ? undefined : features.key.key} />
+  )
+  const bpm = features && (
+    <span className="font-mono text-xs tabular-nums text-neutral-300 sm:text-sm">
+      {features.tempo.bpm.toFixed(0)}
+      <span className="ml-0.5 text-[9px] text-neutral-600">bpm</span>
+    </span>
+  )
   return (
     <>
-      {/* Phones need the width for the title. */}
       <span className="hidden shrink-0 sm:block">
         <TrackCover cover={cover} camelot={features?.key.camelot ?? ''} />
       </span>
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1.5">
-          <span className="truncate text-sm text-neutral-100">{title}</span>
-          {misfit && (
-            <span className="shrink-0 text-signal-500" title={misfit}>
-              ▲
-            </span>
+      <div className="min-w-0 flex-1 sm:flex sm:items-center sm:gap-3">
+        <div className="min-w-0 sm:flex-1">
+          <div className="flex items-center gap-1.5">
+            <span className="truncate text-sm text-neutral-100">{title}</span>
+            {badge && <Pill>{badge}</Pill>}
+            {misfit && (
+              <span className="shrink-0 text-signal-500" title={misfit}>
+                ▲
+              </span>
+            )}
+          </div>
+          {artist && (
+            <div
+              className={`truncate text-xs text-neutral-500 ${features ? 'hidden sm:block' : ''}`}
+            >
+              {artist}
+            </div>
           )}
         </div>
-        {artist && <div className="truncate text-xs text-neutral-500">{artist}</div>}
-      </div>
-      {features && (
-        <>
-          <div className="hidden sm:block">
-            <SectionWaveform track={features} width={150} height={28} />
+        {features && (
+          <div className="mt-0.5 flex items-center gap-2 sm:mt-0 sm:gap-3">
+            <div className="hidden sm:block">
+              <SectionWaveform track={features} width={150} height={28} />
+            </div>
+            {onCorrect ? (
+              <>
+                <EditableValue
+                  value={features.key.camelot}
+                  label={`Correct key of ${title}`}
+                  hint="Wrong key? Click to correct it"
+                  parse={parseKeyInput}
+                  onSave={(camelot) => onCorrect({ camelot })}
+                  inputClassName="w-14"
+                >
+                  {key}
+                </EditableValue>
+                <EditableValue
+                  value={String(Math.round(features.tempo.bpm * 10) / 10)}
+                  label={`Correct BPM of ${title}`}
+                  hint="Wrong BPM? Click to correct it"
+                  parse={parseBpm}
+                  onSave={(n) => onCorrect({ bpm: n })}
+                  inputClassName="w-16"
+                  numeric
+                >
+                  {bpm}
+                </EditableValue>
+              </>
+            ) : (
+              <>
+                {key}
+                {bpm}
+              </>
+            )}
+            {artist && (
+              <span className="min-w-0 truncate text-xs text-neutral-500 sm:hidden">{artist}</span>
+            )}
           </div>
-          <KeyChip camelot={features.key.camelot} musicalKey={features.key.key} />
-          <span className="shrink-0 text-right font-mono text-sm tabular-nums text-neutral-300 sm:w-11">
-            {features.tempo.bpm.toFixed(0)}
-            <span className="ml-0.5 hidden text-[9px] text-neutral-600 sm:inline">bpm</span>
-          </span>
-        </>
-      )}
+        )}
+      </div>
     </>
   )
 }
@@ -128,108 +195,59 @@ export function TransitionConnector({
   )
 }
 
-export function OverrideEditor({
-  bpm,
-  camelot,
-  onSave,
-  onCancel,
-}: {
-  bpm: number
-  camelot: string
-  onSave: (bpm: string, camelot: string) => void
-  onCancel: () => void
-}) {
-  const [b, setB] = useState(String(Math.round(bpm)))
-  const [k, setK] = useState(camelot)
-  const field =
-    'w-16 rounded border border-neutral-800 bg-neutral-900 px-2 py-1 text-xs outline-none focus:border-neutral-600'
-  return (
-    <div className="flex items-center gap-2 border-t border-neutral-800/60 bg-neutral-950/60 px-3 py-2 text-xs">
-      <span className="text-neutral-500">Correct</span>
-      <input value={b} onChange={(e) => setB(e.target.value)} className={field} aria-label="BPM" />
-      <input value={k} onChange={(e) => setK(e.target.value)} className={field} aria-label="Key" />
-      <button
-        className="rounded bg-signal-500 px-2 py-1 font-medium text-neutral-950 hover:bg-signal-400"
-        onClick={() => onSave(b, k)}
-      >
-        Save
-      </button>
-      <button
-        className="rounded px-2 py-1 text-neutral-400 hover:text-neutral-100"
-        onClick={onCancel}
-      >
-        Cancel
-      </button>
-    </div>
-  )
-}
-
-export function RowMenu({
-  label,
-  open,
-  onOpenToggle,
-  onClose,
-  children,
-}: {
-  label: string
-  open: boolean
-  onOpenToggle: () => void
-  onClose: () => void
-  children: ReactNode
-}) {
-  return (
-    <div className="relative shrink-0">
-      <button
-        className="rounded px-1.5 py-1 text-neutral-500 opacity-60 transition hover:bg-neutral-800 hover:text-neutral-200 group-hover:opacity-100"
-        onClick={onOpenToggle}
-        aria-label={label}
-        aria-expanded={open}
-      >
-        ⋯
-      </button>
-      {open && (
-        <Popover onClose={onClose} width="w-44">
-          {children}
-        </Popover>
-      )}
-    </div>
-  )
-}
-
-/**
- * Holds a track in place through rebuilds. Always visible when on; otherwise it
- * appears on hover/focus, and phones use the row menu instead.
- */
-export function LockButton({
-  locked,
+/** Keeps a track where it is when the set is rebuilt. Always visible. */
+export function PinButton({
+  pinned,
   title,
   onToggle,
 }: {
-  locked: boolean
+  pinned: boolean
   title: string
   onToggle: () => void
 }) {
   return (
     <button
       onClick={onToggle}
-      aria-pressed={locked}
-      aria-label={locked ? `Unlock ${title}` : `Lock ${title} in place`}
-      title={locked ? 'Locked: rebuilding keeps it here' : 'Lock in place'}
-      className={`shrink-0 rounded p-1 transition hover:bg-neutral-800 ${
-        locked
-          ? 'text-signal-500'
-          : 'hidden text-neutral-500 opacity-0 hover:text-neutral-200 focus-visible:opacity-100 group-hover:opacity-100 sm:block'
+      aria-pressed={pinned}
+      aria-label={pinned ? `Unpin ${title}` : `Pin ${title} here`}
+      title={pinned ? 'Pinned: Rebuild keeps it here' : 'Pin here, so Rebuild keeps it in place'}
+      className={`rounded p-1.5 transition hover:bg-neutral-800 ${
+        pinned ? 'text-signal-500' : 'text-neutral-600 hover:text-neutral-200'
       }`}
     >
       <svg
         viewBox="0 0 24 24"
-        className="h-4 w-4"
+        className="h-4.5 w-4.5"
+        fill={pinned ? 'currentColor' : 'none'}
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M9 4h6l-.8 6.2 3.3 2.9V15H6.5v-1.9l3.3-2.9z" />
+        <path d="M12 15v5.5" fill="none" />
+      </svg>
+    </button>
+  )
+}
+
+export function RemoveButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      aria-label={label}
+      title={label}
+      className="rounded p-1.5 text-neutral-600 transition hover:bg-neutral-800 hover:text-neutral-200"
+    >
+      <svg
+        viewBox="0 0 24 24"
+        className="h-4.5 w-4.5"
         fill="none"
         stroke="currentColor"
-        strokeWidth="2"
+        strokeWidth="1.8"
+        strokeLinecap="round"
       >
-        <rect x="5" y="11" width="14" height="9" rx="2" />
-        <path d={locked ? 'M8 11V8a4 4 0 0 1 8 0v3' : 'M8 11V8a4 4 0 0 1 7.5-2'} />
+        <path d="M7 7l10 10M17 7 7 17" />
       </svg>
     </button>
   )
@@ -302,16 +320,5 @@ export function Popover({
         {children}
       </div>
     </>
-  )
-}
-
-export function MenuItem({ onClick, children }: { onClick: () => void; children: ReactNode }) {
-  return (
-    <button
-      onClick={onClick}
-      className="flex w-full items-center rounded px-2 py-1.5 text-left text-sm text-neutral-300 hover:bg-neutral-800"
-    >
-      {children}
-    </button>
   )
 }

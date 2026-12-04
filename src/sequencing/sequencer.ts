@@ -25,10 +25,6 @@ export const DEFAULT_OBJECTIVE_WEIGHTS: ObjectiveWeights = {
 
 export interface OptimizeOptions {
   arc?: ArcName
-  /** Pin a track to the first slot. */
-  startId?: string
-  /** Pin a track to the last slot. */
-  endId?: string
   /** Hold tracks at exact positions (id → 0-based slot); the rest is ordered around them. */
   slots?: ReadonlyMap<string, number>
   weights?: ScoringWeights
@@ -313,8 +309,7 @@ function assemble(
 
 /**
  * Order a set of analyzed tracks to maximize transition quality and arc fit while
- * penalizing monotony. Honors start/end anchors and held slots. Deterministic given
- * a seed.
+ * penalizing monotony. Honors held slots. Deterministic given a seed.
  */
 export function optimizeSet(tracks: AnalyzedTrack[], options: OptimizeOptions = {}): SequencedSet {
   const arcName = options.arc ?? 'journey'
@@ -336,16 +331,13 @@ export function optimizeSet(tracks: AnalyzedTrack[], options: OptimizeOptions = 
   const idOf = new Map(tracks.map((t, i) => [t.id, i]))
   const fixedAt = new Map<number, number>() // slot → track index
   const held = new Set<number>()
-  const hold = (id: string | undefined, slot: number) => {
-    const idx = id === undefined ? undefined : idOf.get(id)
-    if (idx === undefined || held.has(idx)) return
-    if (slot < 0 || slot >= tracks.length || fixedAt.has(slot)) return
+  for (const [id, slot] of options.slots ?? []) {
+    const idx = idOf.get(id)
+    if (idx === undefined || held.has(idx)) continue
+    if (slot < 0 || slot >= tracks.length || fixedAt.has(slot)) continue
     fixedAt.set(slot, idx)
     held.add(idx)
   }
-  hold(options.startId, 0)
-  hold(options.endId, tracks.length - 1)
-  for (const [id, slot] of options.slots ?? []) hold(id, slot)
 
   const seedOrder = greedy(ctx, fixedAt)
   const best = anneal(ctx, seedOrder, seed, iterations, new Set(fixedAt.keys()))
@@ -375,36 +367,41 @@ export function sequenceInOrder(
 }
 
 /**
- * Where a single track fits best in an existing order, leaving that order alone.
- * Returns the index to insert at. Never splits two neighbouring locked tracks (a mix
- * the DJ chose to keep) or displaces a locked first/last track.
+ * Place tracks where they fit best in an existing order, which otherwise stays as it
+ * is. Returns the new order of ids. Never splits two neighbouring pinned tracks (a mix
+ * the DJ chose to keep) or displaces a pinned first/last track.
  */
-export function bestInsertIndex(
+export function insertWhereBest(
   order: AnalyzedTrack[],
-  track: AnalyzedTrack,
-  options: { arc?: ArcName; locked?: ReadonlySet<string> } = {},
-): number {
-  const n = order.length
+  extras: AnalyzedTrack[],
+  options: { arc?: ArcName; pinned?: ReadonlySet<string> } = {},
+): string[] {
+  const all = [...order, ...extras]
   const ctx = buildContext(
-    [...order, track],
+    all,
     ARC_PRESETS[options.arc ?? 'journey'],
     DEFAULT_WEIGHTS,
     DEFAULT_OBJECTIVE_WEIGHTS,
   )
-  const isLocked = (i: number) => options.locked?.has(order[i]!.id) ?? false
-  let best = n
-  let bestScore = -Infinity
-  for (let at = 0; at <= n; at++) {
-    const leftHeld = at === 0 || isLocked(at - 1)
-    const rightHeld = at === n || isLocked(at)
-    if (n > 0 && leftHeld && rightHeld) continue
-    const candidate = order.map((_, i) => i)
-    candidate.splice(at, 0, n)
-    const score = objective(candidate, ctx)
-    if (score > bestScore) {
-      bestScore = score
-      best = at
+  const isPinned = (idx: number | undefined) =>
+    idx !== undefined && (options.pinned?.has(all[idx]!.id) ?? false)
+
+  let current = order.map((_, i) => i)
+  for (let extra = order.length; extra < all.length; extra++) {
+    let best = [...current, extra]
+    let bestScore = -Infinity
+    for (let at = 0; at <= current.length; at++) {
+      const leftHeld = at === 0 || isPinned(current[at - 1])
+      const rightHeld = at === current.length || isPinned(current[at])
+      if (current.length > 0 && leftHeld && rightHeld) continue
+      const candidate = current.toSpliced(at, 0, extra)
+      const score = objective(candidate, ctx)
+      if (score > bestScore) {
+        bestScore = score
+        best = candidate
+      }
     }
+    current = best
   }
-  return best
+  return current.map((i) => all[i]!.id)
 }

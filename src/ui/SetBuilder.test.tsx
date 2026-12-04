@@ -70,12 +70,13 @@ function renderBuilder() {
   )
 }
 
-const titles = (list: HTMLElement) =>
+const labels = (list: HTMLElement, pattern: RegExp) =>
   within(list)
-    .getAllByRole('button', { name: /^More for / })
-    .map((b) => b.getAttribute('aria-label')!.replace('More for ', ''))
-const setOrder = () => titles(screen.getByRole('list', { name: 'Set' }))
-const benchOrder = () => titles(screen.getByRole('region', { name: 'Bench' }))
+    .queryAllByRole('button', { name: pattern })
+    .map((b) => pattern.exec(b.getAttribute('aria-label')!)![1]!)
+const setOrder = () => labels(screen.getByRole('list', { name: 'Set' }), /^Position of (.+): \d+$/)
+const aside = () => screen.queryByRole('region', { name: 'Not in this set' })
+const asideOrder = () => labels(aside()!, /^Add (.+) to the set$/)
 /** `nth` picks one when the toolbar and a message offer the same button (Undo). */
 const click = (name: string | RegExp, nth?: number) =>
   fireEvent.click(
@@ -83,17 +84,18 @@ const click = (name: string | RegExp, nth?: number) =>
       ? screen.getByRole('button', { name })
       : screen.getAllByRole('button', { name })[nth]!,
   )
-const menu = (track: string, item: string) => {
-  click(`More for ${track}`)
-  click(item)
+const row = (track: string) => document.querySelector<HTMLElement>(`[data-track="${track}"]`)!
+const takeOut = (track: string) => click(`Take ${track} out of the set`)
+/** Click a value on a row, type, and press Enter. */
+const retype = (button: RegExp, text: string) => {
+  click(button)
+  const field = document.activeElement as HTMLInputElement
+  fireEvent.change(field, { target: { value: text } })
+  fireEvent.keyDown(field, { key: 'Enter' })
+  return field
 }
-const row = (track: string) =>
-  screen.getByRole('button', { name: `More for ${track}` }).closest('[draggable]')!
-const drag = (track: string, onto: string) => {
-  fireEvent.dragStart(row(track))
-  fireEvent.dragOver(row(onto))
-  fireEvent.drop(row(onto))
-}
+const moveTo = (track: string, position: number) =>
+  retype(new RegExp(`^Position of ${track}:`), String(position))
 
 beforeEach(() => {
   renderBuilder()
@@ -107,21 +109,29 @@ afterEach(() => {
 })
 
 describe('editing a set', () => {
-  it('keeps a dragged track in place when rebuilding', () => {
+  it('pins a track you place by hand, and rebuilds around it', () => {
     const before = setOrder()
-    drag(before[4]!, before[1]!)
-    const moved = setOrder()
-    expect(moved[1]).toBe(before[4])
-    expect(screen.getByText(/1 locked/)).toBeInTheDocument()
+    moveTo(before[4]!, 2)
+    expect(setOrder()[1]).toBe(before[4])
+    expect(screen.getByRole('button', { name: `Unpin ${before[4]}` })).toBeInTheDocument()
     click(/Rebuild/)
     expect(setOrder()[1]).toBe(before[4])
   })
 
-  it('undoes and redoes by button and keyboard, rebuild included', () => {
+  it('shows a pin on every row; pinning them all leaves nothing to rebuild', () => {
+    const before = setOrder()
+    before.forEach((t) => click(`Pin ${t} here`))
+    expect(screen.getByText(/5 pinned/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Rebuild/ })).toBeDisabled()
+    click('Unpin all')
+    expect(screen.getByRole('button', { name: /Rebuild/ })).toBeEnabled()
+  })
+
+  it('undoes and redoes by button and keyboard', () => {
     const first = setOrder()
-    drag(first[4]!, first[0]!)
+    moveTo(first[4]!, 1)
     const edited = setOrder()
-    menu(edited[2]!, 'Take out of the set')
+    takeOut(edited[2]!)
     expect(setOrder()).toHaveLength(4)
 
     click(/^Undo$/, 0)
@@ -133,68 +143,84 @@ describe('editing a set', () => {
   })
 
   it('leaves Ctrl+Z alone while typing', () => {
-    const first = setOrder()
-    drag(first[4]!, first[0]!)
+    moveTo(setOrder()[4]!, 1)
     const edited = setOrder()
     fireEvent.keyDown(screen.getByPlaceholderText('Set name'), { key: 'z', ctrlKey: true })
     expect(setOrder()).toEqual(edited)
   })
 
-  it('shows a benched track, keeps the others in order, and can put it back', () => {
+  it('keeps a removed track in view, out of rebuilds, until it is added back', () => {
     const before = setOrder()
-    menu(before[2]!, 'Take out of the set')
-    const rest = before.filter((t) => t !== before[2])
-    expect(setOrder()).toEqual(rest)
-    expect(benchOrder()).toEqual([before[2]])
+    takeOut(before[2]!)
+    expect(setOrder()).toEqual(before.filter((t) => t !== before[2]))
+    expect(asideOrder()).toEqual([before[2]])
 
     click(/Rebuild/)
     expect(setOrder()).not.toContain(before[2])
-    expect(benchOrder()).toEqual([before[2]])
 
     const rebuilt = setOrder()
     click(`Add ${before[2]} to the set`)
     expect(setOrder().filter((t) => t !== before[2])).toEqual(rebuilt)
     expect(setOrder()).toHaveLength(5)
-    expect(screen.queryByRole('region', { name: 'Bench' })).toBeNull()
+    expect(aside()).toBeNull()
   })
 
-  it('offers files added later without disturbing the set', () => {
+  it('never pulls new files into the set until you add them', () => {
     const before = setOrder()
     addFiles(['Foxtrot'])
-    expect(setOrder()).toEqual(before)
-    expect(benchOrder()).toEqual(['Foxtrot'])
+    moveTo(before[0]!, 2)
     click(/Rebuild/)
-    expect(setOrder()).toContain('Foxtrot')
+    expect(setOrder()).toHaveLength(5)
+    expect(asideOrder()).toEqual(['Foxtrot'])
   })
 
-  it('moves tracks from the menu, for phones and keyboards', () => {
+  it('adds everything waiting in one step, and undoes it in one', () => {
     const before = setOrder()
-    menu(before[3]!, 'Move to first')
-    expect(setOrder()[0]).toBe(before[3])
-    menu(before[0]!, 'Move up')
-    expect(setOrder()[0]).toBe(before[0])
+    takeOut(before[0]!)
+    takeOut(before[3]!)
+    const short = setOrder()
+    click('Add all 2')
+    expect(setOrder()).toHaveLength(5)
+    expect(setOrder().filter((t) => short.includes(t))).toEqual(short)
+    click(/^Undo$/, 0)
+    expect(setOrder()).toEqual(short)
   })
 
-  it('applies a BPM correction without losing the order', () => {
+  it('corrects BPM and key by clicking them, without touching the order', () => {
     const before = setOrder()
-    drag(before[4]!, before[0]!)
-    const edited = setOrder()
-    menu(edited[0]!, 'Correct BPM / key')
-    fireEvent.change(screen.getByLabelText('BPM'), { target: { value: '174' } })
-    // Two Save buttons now: the set's and the editor's.
-    fireEvent.click(screen.getAllByRole('button', { name: 'Save' }).at(-1)!)
-    expect(setOrder()).toEqual(edited)
-    expect(row(edited[0]!)).toHaveTextContent('174')
+    const track = before[0]!
+    retype(new RegExp(`^Correct BPM of ${track}`), '174')
+    retype(new RegExp(`^Correct key of ${track}`), 'f# minor')
+    expect(row(track)).toHaveTextContent('174')
+    expect(row(track)).toHaveTextContent('11A')
+    expect(setOrder()).toEqual(before)
+  })
+
+  it('holds on to a typo instead of saving it', () => {
+    const track = setOrder()[0]!
+    const field = retype(new RegExp(`^Correct key of ${track}`), '13Z')
+    expect(field).toHaveAttribute('aria-invalid', 'true')
+    fireEvent.keyDown(field, { key: 'Escape' })
+    expect(row(track)).not.toHaveTextContent('13Z')
   })
 
   it('starts over with every track, and that can be undone too', () => {
-    const before = setOrder()
-    menu(before[0]!, 'Take out of the set')
+    takeOut(setOrder()[0]!)
     const edited = setOrder()
     click('Start over')
-    expect(titles(screen.getByRole('list', { name: 'Tracks' }))).toHaveLength(5)
+    expect(labels(screen.getByRole('list', { name: 'Tracks' }), /^Leave (.+) out$/)).toHaveLength(5)
     click(/^Undo$/, 0)
     expect(setOrder()).toEqual(edited)
+  })
+
+  it('builds without the tracks you leave out', () => {
+    click('Start over')
+    click('Leave Bravo out')
+    click('Leave Delta out')
+    click('Use Delta in the set')
+    click(/Build set/)
+    expect([...setOrder()].sort()).toEqual(['Alpha', 'Charlie', 'Delta', 'Echo'])
+    expect(asideOrder()).toEqual(['Bravo'])
   })
 })
 
@@ -209,10 +235,10 @@ describe('saving and reopening', () => {
     await screen.findByRole('button', { name: 'Saved' })
   }
 
-  it('brings back order, locks, bench and corrections, and can still be rebuilt', async () => {
+  it('brings back order, pins, removed tracks and corrections, and can still be rebuilt', async () => {
     const before = setOrder()
-    drag(before[4]!, before[1]!)
-    menu(before[0]!, 'Take out of the set')
+    moveTo(before[4]!, 2)
+    takeOut(before[0]!)
     const edited = setOrder()
     await save()
     db.overrides.set(edited[0]!, { override: { bpm: 99 }, updatedAt: '' })
@@ -221,14 +247,14 @@ describe('saving and reopening', () => {
     renderBuilder()
     await openSaved('My set')
     await waitFor(() => expect(setOrder()).toEqual(edited))
-    expect(benchOrder()).toEqual([before[0]])
-    expect(screen.getByRole('button', { name: `Unlock ${before[4]}` })).toBeInTheDocument()
+    expect(asideOrder()).toEqual([before[0]])
+    expect(screen.getByRole('button', { name: `Unpin ${before[4]}` })).toBeInTheDocument()
     expect(row(edited[0]!)).toHaveTextContent('99')
 
-    const lockedAt = edited.indexOf(before[4]!)
+    const pinnedAt = edited.indexOf(before[4]!)
     expect(screen.getByRole('button', { name: /Rebuild/ })).toBeEnabled()
     click(/Rebuild/)
-    expect(setOrder()[lockedAt]).toBe(before[4])
+    expect(setOrder()[pinnedAt]).toBe(before[4])
   })
 
   it('never drops tracks that aren’t analyzed in this browser', async () => {
@@ -239,7 +265,7 @@ describe('saving and reopening', () => {
     renderBuilder()
     await openSaved('My set')
     await screen.findByText(/1 of 5 tracks/)
-    menu(before[0]!, 'Move to last')
+    moveTo(before[0]!, 5)
     await save('Update')
     expect(
       record()
@@ -257,7 +283,7 @@ describe('saving and reopening', () => {
   it('asks before replacing unsaved work', async () => {
     const before = setOrder()
     await save()
-    drag(before[4]!, before[0]!)
+    moveTo(before[4]!, 1)
     const edited = setOrder()
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     await openSaved('My set')

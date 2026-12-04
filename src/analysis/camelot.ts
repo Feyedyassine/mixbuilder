@@ -42,3 +42,27 @@ export function toCamelot(key: string, scale: 'major' | 'minor'): string {
   if (pc === undefined) return ''
   return scale === 'major' ? `${MAJOR_NUMBER[pc]}B` : `${MINOR_NUMBER[pc]}A`
 }
+
+const NOTES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B']
+
+/** The musical key behind a Camelot code ("8A" → A minor), or null if it isn't one. */
+export function keyOfCamelot(code: string): { key: string; scale: 'major' | 'minor' } | null {
+  const scale = code.endsWith('B') ? 'major' : 'minor'
+  const key = NOTES.find((note) => toCamelot(note, scale) === code)
+  return key ? { key, scale } : null
+}
+
+/**
+ * Read a key the way a DJ might type it and return its Camelot code: "8a", "Am",
+ * "F# minor", "Bb", "C maj". Null when it isn't a key.
+ */
+export function parseKeyInput(input: string): string | null {
+  const text = input.trim()
+  const code = text.toUpperCase()
+  if (keyOfCamelot(code)) return code
+  const m = /^([A-Ga-g])([#♯b♭]?)\s*(m|min|minor|M|maj|major)?$/.exec(text)
+  if (!m) return null
+  const accidental = m[2] === '♯' ? '#' : m[2] === '♭' ? 'b' : m[2]!
+  const minor = m[3] === 'm' || m[3] === 'min' || m[3] === 'minor'
+  return toCamelot(m[1]!.toUpperCase() + accidental, minor ? 'minor' : 'major') || null
+}
