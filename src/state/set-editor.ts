@@ -22,17 +22,13 @@ export interface SetEdit {
 export const EMPTY_EDIT: SetEdit = { order: null, arc: 'journey', pinned: [], benched: [] }
 
 const without = (list: string[], id: string) => list.filter((x) => x !== id)
-const including = (list: string[], id: string) => (list.includes(id) ? list : [...list, id])
 
 /** A fresh build or a rebuild. */
 export function applyBuild(s: SetEdit, order: string[], arc: ArcName): SetEdit {
   return { ...s, order, arc, pinned: s.pinned.filter((id) => order.includes(id)) }
 }
 
-/**
- * Move a track to where `targetId` is now. A hand-placed track is pinned, so the
- * next rebuild respects it.
- */
+/** Move a track to where `targetId` is now. Pinning is a separate choice: pins don't change. */
 export function moveTo(s: SetEdit, id: string, targetId: string): SetEdit {
   if (!s.order || id === targetId) return s
   const from = s.order.indexOf(id)
@@ -41,7 +37,7 @@ export function moveTo(s: SetEdit, id: string, targetId: string): SetEdit {
   const order = [...s.order]
   order.splice(from, 1)
   order.splice(to, 0, id)
-  return { ...s, order, pinned: including(s.pinned, id) }
+  return { ...s, order }
 }
 
 export function togglePin(s: SetEdit, id: string): SetEdit {

@@ -24,9 +24,14 @@ const built = (patch: Partial<SetEdit> = {}): SetEdit => ({
 })
 
 describe('set edits', () => {
-  it('moves a track to the target’s place in both directions, and pins it', () => {
-    expect(moveTo(built(), 'd', 'a')).toMatchObject({ order: ['d', 'a', 'b', 'c'], pinned: ['d'] })
-    expect(moveTo(built(), 'a', 'c')).toMatchObject({ order: ['b', 'c', 'a', 'd'], pinned: ['a'] })
+  it('moves a track to the target’s place in both directions', () => {
+    expect(moveTo(built(), 'd', 'a').order).toEqual(['d', 'a', 'b', 'c'])
+    expect(moveTo(built(), 'a', 'c').order).toEqual(['b', 'c', 'a', 'd'])
+  })
+
+  it('never pins or unpins by moving', () => {
+    expect(moveTo(built(), 'd', 'a').pinned).toEqual([])
+    expect(moveTo(built({ pinned: ['d'] }), 'd', 'a').pinned).toEqual(['d'])
   })
 
   it('takes a track out at once, and puts it back where asked', () => {

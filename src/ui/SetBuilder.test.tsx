@@ -109,11 +109,27 @@ afterEach(() => {
 })
 
 describe('editing a set', () => {
-  it('pins a track you place by hand, and rebuilds around it', () => {
+  it('rebuilds around a pinned track', () => {
     const before = setOrder()
     moveTo(before[4]!, 2)
+    click(`Pin ${before[4]} here`)
+    click(/Rebuild/)
     expect(setOrder()[1]).toBe(before[4])
-    expect(screen.getByRole('button', { name: `Unpin ${before[4]}` })).toBeInTheDocument()
+  })
+
+  it('moves a track without pinning it, so a rebuild is free to place it', () => {
+    const before = setOrder()
+    moveTo(before[4]!, 1)
+    expect(setOrder()[0]).toBe(before[4])
+    expect(screen.queryByText(/pinned/)).toBeNull()
+    click(/Rebuild/)
+    expect(setOrder()).toEqual(before)
+  })
+
+  it('keeps a pinned track pinned when you move it', () => {
+    const before = setOrder()
+    click(`Pin ${before[4]} here`)
+    moveTo(before[4]!, 2)
     click(/Rebuild/)
     expect(setOrder()[1]).toBe(before[4])
   })
@@ -238,6 +254,7 @@ describe('saving and reopening', () => {
   it('brings back order, pins, removed tracks and corrections, and can still be rebuilt', async () => {
     const before = setOrder()
     moveTo(before[4]!, 2)
+    click(`Pin ${before[4]} here`)
     takeOut(before[0]!)
     const edited = setOrder()
     await save()

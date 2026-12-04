@@ -367,16 +367,7 @@ export default function SetBuilder({
   }
 
   const moveTrack = (id: string, targetId: string) => {
-    if (!edit.order || id === targetId) return
-    const place = edit.order.indexOf(targetId) + 1
-    act(
-      'move',
-      (s) => moveTo(s, id, targetId),
-      // Explain the automatic pin once; after that the icon speaks for itself.
-      edit.pinned.length === 0
-        ? { text: `Pinned at #${place}, so Rebuild won't move it.`, trackId: id }
-        : null,
-    )
+    if (id !== targetId) act('move', (s) => moveTo(s, id, targetId))
   }
 
   const takeOut = (id: string) =>
