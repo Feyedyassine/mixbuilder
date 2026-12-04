@@ -34,6 +34,21 @@
   }
 }
 
+/* ── Page header ─────────────────────────────────────────────────────────── */
+/* Keeps scrolling content from showing through, fading out at the bottom edge. It's a
+   layer behind the header, not on it: backdrop-filter on the header would trap the
+   menus' full-screen click-away layers inside it. */
+.site-header::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 -14px;
+  z-index: -1;
+  background: rgb(10 10 11 / 0.85);
+  backdrop-filter: blur(12px);
+  mask-image: linear-gradient(#000 65%, transparent);
+  pointer-events: none;
+}
+
 /* ── Dragging a track (src/ui/use-drag-reorder.ts) ───────────────────────── */
 .dragging-track,
 .dragging-track * {

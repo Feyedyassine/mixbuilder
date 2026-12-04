@@ -65,7 +65,7 @@ export default function App() {
       >
         {/* On the landing the wordmark lives in the hero, so the links sit centered. */}
         <header
-          className={`sticky top-0 z-20 flex items-center gap-4 px-4 py-2.5 ${
+          className={`site-header sticky top-0 z-20 flex items-center gap-4 px-4 py-2.5 ${
             showWordmark ? 'justify-between' : 'justify-center'
           }`}
         >
