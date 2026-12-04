@@ -293,7 +293,11 @@ export default function SetBuilder({
     else if (kind === 'rekordbox')
       downloadText(`${stem}.xml`, toRekordboxXml(exp, folder), 'application/xml')
     else downloadText(`${stem}.md`, toSetSheet(exp), 'text/markdown')
-    setExportOpen(false)
+  }
+  // Opens are tracked against set_exported to see whether people give up in the panel.
+  const toggleExport = () => {
+    if (!exportOpen && built) trackEvent('export_opened', { track_count: built.order.length })
+    setExportOpen(!exportOpen)
   }
   // Folders the built set's tracks came from (via "Add folder"), for the export hint.
   const exportFolders = built
@@ -424,11 +428,11 @@ export default function SetBuilder({
                 · changes pending — Rebuild to apply
               </span>
             )}
-            <div className="ml-auto flex items-center gap-2">
+            <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
               <input
                 value={setName}
                 onChange={(e) => setSetName(e.target.value)}
-                className="w-28 rounded-lg border border-neutral-800 bg-neutral-900 px-2 py-1 text-sm outline-none focus:border-neutral-600"
+                className="w-full rounded-lg border border-neutral-800 bg-neutral-900 px-2 py-1 text-sm outline-none focus:border-neutral-600 sm:w-28"
                 placeholder="Set name"
               />
               <button
@@ -447,7 +451,7 @@ export default function SetBuilder({
                   {currentShare?.status === 'sharing' ? 'Sharing…' : 'Share'}
                 </button>
                 {shareOpen && currentShare && currentShare.status !== 'sharing' && (
-                  <Popover onClose={() => setShareOpen(false)} width="w-80">
+                  <Popover onClose={() => setShareOpen(false)} width="sm:w-80" sheet>
                     <div className="space-y-2 p-2">
                       {currentShare.status === 'done' && currentShare.url ? (
                         <>
@@ -478,12 +482,16 @@ export default function SetBuilder({
                 )}
               </div>
               <div className="relative">
-                <button className={ui.ghost} onClick={() => setExportOpen((v) => !v)}>
+                <button className={ui.ghost} onClick={toggleExport}>
                   Export ▾
                 </button>
                 {exportOpen && (
-                  <Popover onClose={() => setExportOpen(false)} width="w-80">
-                    <ExportPanel folders={exportFolders} onExport={exportAs} />
+                  <Popover onClose={() => setExportOpen(false)} width="sm:w-80" sheet>
+                    <ExportPanel
+                      folders={exportFolders}
+                      onExport={exportAs}
+                      onClose={() => setExportOpen(false)}
+                    />
                   </Popover>
                 )}
               </div>
@@ -941,17 +949,24 @@ function Pill({ children }: { children: ReactNode }) {
 function Popover({
   onClose,
   width,
+  sheet = false,
   children,
 }: {
   onClose: () => void
   width: string
+  /** Wide panels: a bottom sheet on phones, where an anchored one runs off-screen. */
+  sheet?: boolean
   children: ReactNode
 }) {
   return (
     <>
       <div className="fixed inset-0 z-20" onClick={onClose} />
       <div
-        className={`absolute right-0 z-30 mt-1 ${width} rounded-lg border border-neutral-800 bg-neutral-900 p-1 shadow-xl`}
+        className={`${
+          sheet
+            ? 'fixed inset-x-3 bottom-3 sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-0'
+            : 'absolute right-0'
+        } z-30 mt-1 ${width} rounded-lg border border-neutral-800 bg-neutral-900 p-1 shadow-xl`}
       >
         {children}
       </div>
