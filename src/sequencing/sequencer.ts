@@ -29,6 +29,8 @@ export interface OptimizeOptions {
   startId?: string
   /** Pin a track to the last slot. */
   endId?: string
+  /** Hold tracks at exact positions (id → 0-based slot); the rest is ordered around them. */
+  slots?: ReadonlyMap<string, number>
   weights?: ScoringWeights
   objectiveWeights?: ObjectiveWeights
   seed?: number
@@ -184,32 +186,31 @@ function objective(order: number[], ctx: Context): number {
 }
 
 /** Greedy nearest-neighbour ordering — the baseline the optimizer must beat. */
-function greedy(ctx: Context, startIdx: number | null, endIdx: number | null): number[] {
-  const used = new Array<boolean>(ctx.n).fill(false)
-  const order: number[] = []
-  let current = startIdx ?? 0
-  if (endIdx !== null) used[endIdx] = true
-  used[current] = true
-  order.push(current)
+function greedy(ctx: Context, fixedAt: ReadonlyMap<number, number>): number[] {
+  const held = new Set(fixedAt.values())
+  const free = new Set<number>()
+  for (let i = 0; i < ctx.n; i++) if (!held.has(i)) free.add(i)
 
-  const remaining = ctx.n - (endIdx !== null ? 1 : 0)
-  while (order.length < remaining) {
+  const order: number[] = []
+  for (let slot = 0; slot < ctx.n; slot++) {
+    const fixed = fixedAt.get(slot)
+    if (fixed !== undefined) {
+      order.push(fixed)
+      continue
+    }
+    const prev = order[slot - 1]
     let best = -1
     let bestScore = -Infinity
-    for (let j = 0; j < ctx.n; j++) {
-      if (used[j]) continue
-      const s = ctx.scoreMatrix[current]![j]!
+    for (const j of free) {
+      const s = prev === undefined ? 0 : ctx.scoreMatrix[prev]![j]!
       if (s > bestScore) {
         bestScore = s
         best = j
       }
     }
-    if (best === -1) break
-    used[best] = true
+    free.delete(best)
     order.push(best)
-    current = best
   }
-  if (endIdx !== null) order.push(endIdx)
   return order
 }
 
@@ -312,7 +313,8 @@ function assemble(
 
 /**
  * Order a set of analyzed tracks to maximize transition quality and arc fit while
- * penalizing monotony. Honors start/end anchors. Deterministic given a seed.
+ * penalizing monotony. Honors start/end anchors and held slots. Deterministic given
+ * a seed.
  */
 export function optimizeSet(tracks: AnalyzedTrack[], options: OptimizeOptions = {}): SequencedSet {
   const arcName = options.arc ?? 'journey'
@@ -332,16 +334,21 @@ export function optimizeSet(tracks: AnalyzedTrack[], options: OptimizeOptions = 
 
   const ctx = buildContext(tracks, ARC_PRESETS[arcName], weights, ow)
   const idOf = new Map(tracks.map((t, i) => [t.id, i]))
-  const startIdx = options.startId ? (idOf.get(options.startId) ?? null) : null
-  const endIdx = options.endId ? (idOf.get(options.endId) ?? null) : null
+  const fixedAt = new Map<number, number>() // slot → track index
+  const held = new Set<number>()
+  const hold = (id: string | undefined, slot: number) => {
+    const idx = id === undefined ? undefined : idOf.get(id)
+    if (idx === undefined || held.has(idx)) return
+    if (slot < 0 || slot >= tracks.length || fixedAt.has(slot)) return
+    fixedAt.set(slot, idx)
+    held.add(idx)
+  }
+  hold(options.startId, 0)
+  hold(options.endId, tracks.length - 1)
+  for (const [id, slot] of options.slots ?? []) hold(id, slot)
 
-  const seedOrder = greedy(ctx, startIdx, endIdx)
-
-  const fixed = new Set<number>()
-  if (startIdx !== null) fixed.add(0)
-  if (endIdx !== null) fixed.add(seedOrder.length - 1)
-
-  const best = anneal(ctx, seedOrder, seed, iterations, fixed)
+  const seedOrder = greedy(ctx, fixedAt)
+  const best = anneal(ctx, seedOrder, seed, iterations, new Set(fixedAt.keys()))
   return assemble(best, ctx, weights, arcName)
 }
 
@@ -365,4 +372,39 @@ export function sequenceInOrder(
     weights,
     arcName,
   )
+}
+
+/**
+ * Where a single track fits best in an existing order, leaving that order alone.
+ * Returns the index to insert at. Never splits two neighbouring locked tracks (a mix
+ * the DJ chose to keep) or displaces a locked first/last track.
+ */
+export function bestInsertIndex(
+  order: AnalyzedTrack[],
+  track: AnalyzedTrack,
+  options: { arc?: ArcName; locked?: ReadonlySet<string> } = {},
+): number {
+  const n = order.length
+  const ctx = buildContext(
+    [...order, track],
+    ARC_PRESETS[options.arc ?? 'journey'],
+    DEFAULT_WEIGHTS,
+    DEFAULT_OBJECTIVE_WEIGHTS,
+  )
+  const isLocked = (i: number) => options.locked?.has(order[i]!.id) ?? false
+  let best = n
+  let bestScore = -Infinity
+  for (let at = 0; at <= n; at++) {
+    const leftHeld = at === 0 || isLocked(at - 1)
+    const rightHeld = at === n || isLocked(at)
+    if (n > 0 && leftHeld && rightHeld) continue
+    const candidate = order.map((_, i) => i)
+    candidate.splice(at, 0, n)
+    const score = objective(candidate, ctx)
+    if (score > bestScore) {
+      bestScore = score
+      best = at
+    }
+  }
+  return best
 }

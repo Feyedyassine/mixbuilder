@@ -8,8 +8,10 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import { sequenceInOrder, type AnalyzedTrack, type SequencedSet } from '@/sequencing/sequencer'
+import type { TrackFeatures } from '@/analysis/feature-schema'
+import { applyOverride } from '@/storage/feature-resolver'
 import { localGet } from '@/storage/idb-cache'
+import { getOverride } from '@/storage/overrides'
 import {
   deleteSet,
   listSets,
@@ -20,16 +22,17 @@ import {
   type SavedSetData,
   type SetSummary,
 } from '@/storage/sets-store'
-import type { TrackDisplay } from '@/export/build'
 
 /** Payload handed to whoever renders the built set (SetBuilder) when one is opened. */
 export interface OpenedSet {
-  built: SequencedSet
-  display: Map<string, TrackDisplay>
   name: string
-  note: string | null
-  id: string
+  data: SavedSetData
+  /** Analysis available in this browser, with the DJ's BPM/key corrections applied. */
+  features: Map<string, TrackFeatures>
 }
+
+/** Returns false to decline (the DJ chose to keep working on the current set). */
+type SetReceiver = (s: OpenedSet) => boolean
 
 interface SavedSetsValue {
   sets: SetSummary[]
@@ -40,7 +43,7 @@ interface SavedSetsValue {
   remove: (id: string) => Promise<void>
   rename: (id: string, name: string) => Promise<void>
   save: (data: SavedSetData, name: string) => Promise<void>
-  registerReceiver: (fn: ((s: OpenedSet) => void) | null) => void
+  registerReceiver: (fn: SetReceiver | null) => void
 }
 
 const Ctx = createContext<SavedSetsValue | null>(null)
@@ -53,7 +56,7 @@ const Ctx = createContext<SavedSetsValue | null>(null)
 export function SavedSetsProvider({ children }: { children: ReactNode }) {
   const [sets, setSets] = useState<SetSummary[]>([])
   const [currentId, setCurrentId] = useState<string | null>(null)
-  const receiverRef = useRef<((s: OpenedSet) => void) | null>(null)
+  const receiverRef = useRef<SetReceiver | null>(null)
 
   const refresh = useCallback(async () => {
     setSets(await listSets().catch(() => []))
@@ -67,30 +70,13 @@ export function SavedSetsProvider({ children }: { children: ReactNode }) {
   const open = useCallback(async (id: string) => {
     const record = await loadSet(id)
     if (!record) return
-    const resolved: AnalyzedTrack[] = []
-    const display = new Map<string, TrackDisplay>()
-    for (const ref of record.data.tracks) {
-      display.set(ref.hash, {
-        fileName: ref.fileName,
-        relativePath: ref.relativePath,
-        title: ref.title,
-        artist: ref.artist,
-      })
-      const features = await localGet(ref.hash)
-      if (features) resolved.push({ id: ref.hash, features })
+    const features = new Map<string, TrackFeatures>()
+    for (const { hash } of [...record.data.tracks, ...(record.data.bench ?? [])]) {
+      const cached = await localGet(hash)
+      if (cached) features.set(hash, applyOverride(cached, await getOverride(hash)))
     }
-    const missing = record.data.tracks.length - resolved.length
-    setCurrentId(id)
-    receiverRef.current?.({
-      built: sequenceInOrder(resolved, { arc: record.data.arc }),
-      display,
-      name: record.name,
-      note:
-        missing > 0
-          ? `${missing} of ${record.data.tracks.length} tracks aren't analyzed in this browser — re-add the files to include them.`
-          : null,
-      id,
-    })
+    const accepted = receiverRef.current?.({ name: record.name, data: record.data, features })
+    if (accepted) setCurrentId(id)
   }, [])
 
   const remove = useCallback(
@@ -120,7 +106,7 @@ export function SavedSetsProvider({ children }: { children: ReactNode }) {
     [currentId, refresh],
   )
 
-  const registerReceiver = useCallback((fn: ((s: OpenedSet) => void) | null) => {
+  const registerReceiver = useCallback((fn: SetReceiver | null) => {
     receiverRef.current = fn
   }, [])
 

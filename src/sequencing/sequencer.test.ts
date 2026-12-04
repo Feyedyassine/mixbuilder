@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { optimizeSet, type AnalyzedTrack } from '@/sequencing/sequencer'
+import { bestInsertIndex, optimizeSet, type AnalyzedTrack } from '@/sequencing/sequencer'
 import { makeTrack } from '@/sequencing/fixtures'
 
 function rng(seed: number): () => number {
@@ -108,5 +108,65 @@ describe('optimizeSet — output & scale', () => {
   it('handles trivial inputs', () => {
     expect(optimizeSet([]).order).toHaveLength(0)
     expect(optimizeSet(genTracks(1, 1)).order).toHaveLength(1)
+  })
+})
+
+describe('optimizeSet — held slots', () => {
+  it('keeps every held track in its slot and orders the rest around them', () => {
+    const tracks = genTracks(12, 3)
+    const slots = new Map([
+      ['t5', 0],
+      ['t2', 4],
+      ['t9', 5],
+      ['t0', 11],
+    ])
+    const set = optimizeSet(tracks, { slots, seed: 2 })
+    for (const [id, slot] of slots) expect(set.order[slot]!.id).toBe(id)
+    expect(new Set(set.order.map((t) => t.id)).size).toBe(12)
+  })
+
+  it('still improves the free tracks', () => {
+    const tracks = genTracks(12, 4)
+    const slots = new Map([['t6', 3]])
+    const rough = optimizeSet(tracks, { slots, iterations: 0 })
+    const better = optimizeSet(tracks, { slots, iterations: 4000 })
+    expect(better.objectiveScore).toBeGreaterThanOrEqual(rough.objectiveScore)
+  })
+
+  it('ignores unknown ids and slots that do not exist', () => {
+    const set = optimizeSet(genTracks(4, 5), {
+      slots: new Map([
+        ['nope', 1],
+        ['t1', 99],
+      ]),
+    })
+    expect(set.order).toHaveLength(4)
+  })
+})
+
+describe('bestInsertIndex', () => {
+  const t = (id: string, bpm: number, camelot = '8A'): AnalyzedTrack => ({
+    id,
+    features: makeTrack({ bpm, camelot }),
+  })
+  const order = [t('a', 120), t('b', 122), t('c', 128), t('d', 130)]
+
+  it('slots a track next to the ones it matches', () => {
+    expect(bestInsertIndex(order, t('x', 125), { arc: 'warmup' })).toBe(2)
+  })
+
+  it('never splits two locked neighbours or displaces a locked first/last track', () => {
+    expect(bestInsertIndex(order, t('x', 125), { locked: new Set(['b', 'c']) })).not.toBe(2)
+    const ends = new Set(['a', 'd'])
+    for (const bpm of [110, 140]) {
+      const at = bestInsertIndex(order, t('x', bpm), { locked: ends })
+      expect(at).toBeGreaterThan(0)
+      expect(at).toBeLessThan(4)
+    }
+  })
+
+  it('appends when everything is locked', () => {
+    const all = new Set(['a', 'b', 'c', 'd'])
+    expect(bestInsertIndex(order, t('x', 125), { locked: all })).toBe(4)
   })
 })

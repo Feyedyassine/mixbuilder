@@ -1,37 +1,45 @@
 import { describe, expect, it } from 'vitest'
-import { serializeSet } from '@/storage/sets-store'
+import { serializeSet, toTrackRef } from '@/storage/sets-store'
 import { sequenceInOrder, type AnalyzedTrack } from '@/sequencing/sequencer'
 import { makeTrack } from '@/sequencing/fixtures'
 import type { TrackDisplay } from '@/export/build'
 
 describe('serializeSet', () => {
-  it('captures ordered hashes, display info, BPM/key and arc', () => {
-    const tracks: AnalyzedTrack[] = [
-      { id: 'h1', features: makeTrack({ bpm: 124, camelot: '8A' }) },
-      { id: 'h2', features: makeTrack({ bpm: 125, camelot: '9A' }) },
-    ]
-    const set = sequenceInOrder(tracks, { arc: 'warmup' })
-    const display = new Map<string, TrackDisplay>([
-      ['h1', { fileName: 'one.mp3', title: 'One', artist: 'X' }],
-      ['h2', { fileName: 'two.mp3', title: 'Two' }],
-    ])
-    const data = serializeSet(set, display)
+  const display = new Map<string, TrackDisplay>([
+    ['h1', { fileName: 'one.mp3', title: 'One', artist: 'X' }],
+    ['h2', { fileName: 'two.mp3', relativePath: 'Deep/two.mp3', title: 'Two' }],
+  ])
+  const features = makeTrack({ bpm: 124, camelot: '8A' })
+  const refFor = (h: string) => toTrackRef(h, display.get(h), features)
 
-    expect(data.version).toBe(1)
-    expect(data.arc).toBe('warmup')
-    expect(data.tracks.map((t) => t.hash)).toEqual(['h1', 'h2'])
-    expect(data.tracks[0]).toEqual({
-      hash: 'h1',
-      fileName: 'one.mp3',
-      title: 'One',
-      artist: 'X',
-      bpm: 124,
-      camelot: '8A',
+  it('captures ordered hashes, display info, BPM/key and arc', () => {
+    const data = serializeSet({ arc: 'warmup', order: ['h1', 'h2'], locked: [], bench: [] }, refFor)
+    expect(data).toEqual({
+      version: 1,
+      arc: 'warmup',
+      tracks: [
+        { hash: 'h1', fileName: 'one.mp3', title: 'One', artist: 'X', bpm: 124, camelot: '8A' },
+        {
+          hash: 'h2',
+          fileName: 'two.mp3',
+          // Only stored when it adds something beyond the file name.
+          relativePath: 'Deep/two.mp3',
+          title: 'Two',
+          bpm: 124,
+          camelot: '8A',
+        },
+      ],
     })
-    // relativePath is only stored when it adds something beyond the file name.
-    expect(data.tracks[0]).not.toHaveProperty('relativePath')
-    // No display info → falls back without an artist key.
-    expect(data.tracks[1]!.artist).toBeUndefined()
+  })
+
+  it('keeps locks and the bench', () => {
+    const data = serializeSet({ arc: 'flat', order: ['h1'], locked: ['h1'], bench: ['h2'] }, refFor)
+    expect(data.locked).toEqual(['h1'])
+    expect(data.bench?.map((t) => t.title)).toEqual(['Two'])
+  })
+
+  it('saves a track that has no analysis here without inventing BPM or key', () => {
+    expect(toTrackRef('h9', undefined)).toEqual({ hash: 'h9', fileName: '', title: 'h9' })
   })
 })
 

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { navigate } from '@/lib/navigate'
 import { useSavedSets } from '@/state/saved-sets'
 
 /** Header dropdown for saved sets — reachable from any screen, including the landing. */
@@ -9,7 +10,7 @@ export default function SavedSetsMenu() {
   if (sets.sets.length === 0) return null
 
   const openSet = (id: string) => {
-    window.location.assign('#/') // leave any legal page so the opened set is visible
+    navigate('/') // leave any tool or legal page so the opened set is visible
     void sets.open(id)
     setOpen(false)
   }
@@ -46,7 +47,12 @@ export default function SavedSetsMenu() {
                 </button>
                 <button
                   className="rounded px-1.5 py-1 text-xs text-neutral-500 hover:text-red-400"
-                  onClick={() => void sets.remove(s.id)}
+                  aria-label={`Delete ${s.name}`}
+                  onClick={() => {
+                    if (window.confirm(`Delete “${s.name}”? This can't be undone.`)) {
+                      void sets.remove(s.id)
+                    }
+                  }}
                 >
                   ✕
                 </button>

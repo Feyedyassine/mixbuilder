@@ -1,6 +1,6 @@
 import { idbRequest } from '@/storage/idb-cache'
 import type { ArcName } from '@/sequencing/arc'
-import type { SequencedSet } from '@/sequencing/sequencer'
+import type { TrackFeatures } from '@/analysis/feature-schema'
 import type { TrackDisplay } from '@/export/build'
 
 // Saved sets, stored in this browser (IndexedDB 'sets' store). A set stores only
@@ -28,6 +28,10 @@ export interface SavedSetData {
   version: 1
   arc: ArcName
   tracks: SavedTrackRef[]
+  /** Hashes the DJ locked in place. Absent in sets saved before locks existed. */
+  locked?: string[]
+  /** Tracks kept aside for this set. */
+  bench?: SavedTrackRef[]
 }
 
 export interface SavedSetRecord {
@@ -45,27 +49,34 @@ export interface SetSummary {
   updatedAt: string
 }
 
+/** What a saved set remembers about one track. */
+export function toTrackRef(
+  hash: string,
+  display: TrackDisplay | undefined,
+  features?: TrackFeatures,
+): SavedTrackRef {
+  return {
+    hash,
+    fileName: display?.fileName ?? '',
+    ...(display?.relativePath && display.relativePath !== display.fileName
+      ? { relativePath: display.relativePath }
+      : {}),
+    title: display?.title ?? hash,
+    ...(display?.artist ? { artist: display.artist } : {}),
+    ...(features ? { bpm: features.tempo.bpm, camelot: features.key.camelot } : {}),
+  }
+}
+
 export function serializeSet(
-  set: SequencedSet,
-  displayById: Map<string, TrackDisplay>,
+  set: { arc: ArcName; order: string[]; locked: string[]; bench: string[] },
+  refFor: (hash: string) => SavedTrackRef,
 ): SavedSetData {
   return {
     version: 1,
     arc: set.arc,
-    tracks: set.order.map((t) => {
-      const d = displayById.get(t.id)
-      return {
-        hash: t.id,
-        fileName: d?.fileName ?? '',
-        ...(d?.relativePath && d.relativePath !== d.fileName
-          ? { relativePath: d.relativePath }
-          : {}),
-        title: d?.title ?? t.id,
-        ...(d?.artist ? { artist: d.artist } : {}),
-        bpm: t.features.tempo.bpm,
-        camelot: t.features.key.camelot,
-      }
-    }),
+    tracks: set.order.map(refFor),
+    ...(set.locked.length ? { locked: set.locked } : {}),
+    ...(set.bench.length ? { bench: set.bench.map(refFor) } : {}),
   }
 }
 
