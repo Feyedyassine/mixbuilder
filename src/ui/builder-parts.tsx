@@ -155,6 +155,7 @@ export function TransitionConnector({
             onClick={onPreview}
             className="text-neutral-500 hover:text-neutral-200"
             title="Hear the outro → intro blend"
+            aria-label="Preview transition"
           >
             ▶
           </button>

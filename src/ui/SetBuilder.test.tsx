@@ -6,6 +6,7 @@ import { SavedSetsProvider } from '@/state/saved-sets'
 import { handOffTracks } from '@/state/track-handoff'
 import type { TrackFeatures } from '@/analysis/feature-schema'
 import type { TrackFile } from '@/ingestion/types'
+import type { FileLink } from '@/storage/file-links'
 import type { SavedSetRecord } from '@/storage/sets-store'
 import { makeTrack } from '@/sequencing/fixtures'
 
@@ -16,6 +17,14 @@ const db = vi.hoisted(() => ({
   sets: new Map<string, unknown>(),
   features: new Map<string, unknown>(),
   overrides: new Map<string, unknown>(),
+  links: new Map<string, FileLink>(),
+}))
+vi.mock('@/storage/file-links', () => ({
+  rememberFiles: async (tracks: TrackFile[]) =>
+    tracks.forEach(({ contentHash: hash, relativePath, handle, root }) => {
+      if (handle) db.links.set(hash, { hash, relativePath, handle, root })
+    }),
+  getFileLinks: async (hashes: string[]) => hashes.flatMap((h) => db.links.get(h) ?? []),
 }))
 vi.mock('@/storage/idb-cache', () => ({
   localGet: async (hash: string) => db.features.get(hash) ?? null,
@@ -319,5 +328,87 @@ describe('saving and reopening', () => {
     click('Delete My set')
     expect(confirm).toHaveBeenCalled()
     expect(db.sets.size).toBe(1)
+  })
+
+  // Chrome and Edge: files come with handles that can be reopened with permission.
+  describe('getting the files back', () => {
+    /** The folder the tracks are in, as the browser hands it out on a later visit. */
+    const musicFolder = (answer: PermissionState, state: PermissionState = 'prompt') => {
+      const handle = (name: string) => ({
+        kind: 'file',
+        name,
+        getFile: async () => new File([name], name),
+        queryPermission: async () => state,
+      })
+      const root = {
+        kind: 'directory',
+        name: 'Techno',
+        isSameEntry: async (other: unknown) => other === root,
+        queryPermission: async () => state,
+        requestPermission: vi.fn(async () => (state = answer)),
+        getFileHandle: async (name: string) => handle(name),
+      }
+      return { root: root as typeof root & FileSystemDirectoryHandle, handle }
+    }
+    const comeBack = async (links: Pick<FileLink, 'handle' | 'root'>) => {
+      const order = setOrder()
+      await save()
+      cleanup()
+      order.forEach((id) => db.links.set(id, { hash: id, relativePath: `${id}.mp3`, ...links }))
+      renderBuilder()
+      await openSaved('My set')
+      await waitFor(() => expect(setOrder()).toEqual(order))
+      return order
+    }
+    const previews = () => screen.queryAllByLabelText('Preview transition').length
+    const warnsOnLeaving = () =>
+      !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+
+    it('takes one click and one permission for a folder', async () => {
+      const { root } = musicFolder('granted')
+      const order = await comeBack({ root })
+      expect(previews()).toBe(0)
+      fireEvent.click(await screen.findByRole('button', { name: 'Reconnect my tracks' }))
+      await waitFor(() => expect(previews()).toBe(order.length - 1))
+      expect(root.requestPermission).toHaveBeenCalledTimes(1)
+      expect(screen.queryByRole('button', { name: /^Reconnect/ })).toBeNull()
+      expect(setOrder()).toEqual(order)
+      expect(aside()).toBeNull()
+      expect(warnsOnLeaving()).toBe(false)
+    })
+
+    it('takes no click at all once the browser allows it on every visit', async () => {
+      const { root } = musicFolder('granted', 'granted')
+      const order = await comeBack({ root })
+      await waitFor(() => expect(previews()).toBe(order.length - 1))
+      expect(root.requestPermission).not.toHaveBeenCalled()
+    })
+
+    it('lets the DJ pick the folder after a no', async () => {
+      const { root } = musicFolder('denied')
+      await comeBack({ root })
+      fireEvent.click(await screen.findByRole('button', { name: 'Reconnect my tracks' }))
+      await screen.findByText(/pick their folder/)
+
+      const pick = vi.fn().mockRejectedValue(new DOMException('', 'AbortError'))
+      vi.stubGlobal('showDirectoryPicker', pick)
+      click('Reconnect my tracks')
+      await screen.findByText(/No folder picked/)
+      expect(pick).toHaveBeenCalledTimes(1)
+      expect(root.requestPermission).toHaveBeenCalledTimes(1)
+      vi.unstubAllGlobals()
+    })
+
+    it('opens the picker where the files are when they were added one by one', async () => {
+      const file = musicFolder('granted').handle('x.mp3') as unknown as FileSystemFileHandle
+      await comeBack({ handle: file })
+      const pick = vi.fn().mockResolvedValue({ name: 'Empty', async *values() {} })
+      vi.stubGlobal('showDirectoryPicker', pick)
+      fireEvent.click(await screen.findByRole('button', { name: 'Reconnect my tracks' }))
+      await screen.findByText(/None of this set’s tracks/)
+      expect(pick).toHaveBeenCalledWith({ id: 'music', startIn: file })
+      expect(screen.getByRole('button', { name: 'Reconnect my tracks' })).toBeEnabled()
+      vi.unstubAllGlobals()
+    })
   })
 })

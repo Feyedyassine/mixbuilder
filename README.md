@@ -40,6 +40,10 @@ sync-ready — client-generated UUIDs, `createdAt`/`updatedAt` timestamps, and
 self-describing track refs — so a cloud library can be layered behind
 `src/storage/sets-store.ts` later without migrating data.
 
+In Chrome and Edge, saving a set also stores links to its files (file and folder handles, in
+a separate `mixbuilder-files` database, `src/storage/file-links.ts`) so previews work on the
+next visit after one permission question. `src/ingestion/reconnect.ts` has the details.
+
 ## Share links (Cloudflare Worker + D1)
 
 "Share" uploads a snapshot of a set (titles, artists, BPM, key, energy, content

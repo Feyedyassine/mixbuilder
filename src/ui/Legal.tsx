@@ -5,7 +5,7 @@ import type { ReactNode } from 'react'
 // and fill the bracketed fields (contact email, governing law, entity) before
 // relying on these.
 
-const UPDATED = '13 November 2026'
+const UPDATED = '5 December 2026'
 const CONTACT = 'hello@mixbuilder.io'
 
 function LegalLayout({ title, children }: { title: string; children: ReactNode }) {
@@ -86,6 +86,12 @@ export function PrivacyPolicy() {
           your browser (IndexedDB), so they load quickly and work offline. They stay in that browser
           on that device; clearing this site&apos;s data in your browser settings deletes them, and
           we cannot recover them.
+        </p>
+        <p>
+          In Chrome and Edge, saving a set also remembers where its files are on your computer, so
+          you can hear previews again on your next visit. Opening them still needs your permission,
+          which you can withdraw in the browser&apos;s site settings. The audio itself is not copied
+          or stored.
         </p>
       </Section>
 

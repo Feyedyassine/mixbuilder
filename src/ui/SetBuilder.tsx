@@ -1,5 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { isDirectoryPickerSupported, pickAudioDirectory, pickAudioFiles } from '@/ingestion/pick'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  chooseFiles,
+  chooseFolder,
+  isDirectoryPickerSupported,
+  pickAudioDirectory,
+  pickAudioFiles,
+  type PickedFile,
+} from '@/ingestion/pick'
+import { findInFolder, openLinked } from '@/ingestion/reconnect'
 import { ingestFiles, type IngestProgress } from '@/ingestion/ingest'
 import type { TrackFile } from '@/ingestion/types'
 import { disposeAnalysisPool } from '@/analysis/analysis-service'
@@ -32,6 +40,7 @@ import { computeFits, type TrackFit } from '@/sequencing/fit'
 import { ARC_LABELS, type ArcName } from '@/sequencing/arc'
 import { setOverride } from '@/storage/overrides'
 import { applyOverride } from '@/storage/feature-resolver'
+import { getFileLinks, rememberFiles, type FileLink } from '@/storage/file-links'
 import { serializeSet, toTrackRef, type SavedTrackRef } from '@/storage/sets-store'
 import { buildSetExport, type TrackDisplay } from '@/export/build'
 import { toM3U8 } from '@/export/m3u8'
@@ -71,6 +80,16 @@ interface Notice {
 
 const NOTICE_MS = 6000
 
+/** Getting an opened set's files back, which the browser forgets between visits. */
+interface Reconnect {
+  /** Checking means looking for files the browser lets us open without a click. */
+  phase: 'checking' | 'ready' | 'busy'
+  links: FileLink[]
+  /** Ask permission for the linked folders, rather than have the DJ pick one. */
+  askPermission: boolean
+}
+const PICK_FOLDER: Reconnect = { phase: 'ready', links: [], askPermission: false }
+
 export default function SetBuilder({
   onContentChange,
 }: {
@@ -103,6 +122,11 @@ export default function SetBuilder({
   } | null>(null)
   const [shareOpen, setShareOpen] = useState(false)
   const [shareCopied, setShareCopied] = useState(false)
+  // The set last opened from the menu: the tracks it still needs files for, and which of
+  // them already have their analysis.
+  const [opened, setOpened] = useState<{ needed: string[]; knownIds: Set<string> } | null>(null)
+  const openedRef = useRef(opened)
+  const [reconnect, setReconnect] = useState(PICK_FOLDER)
   const previewRef = useRef<PreviewHandle | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const sets = useSavedSets()
@@ -176,22 +200,20 @@ export default function SetBuilder({
   }, [libraryIds.length, hasSet, onContentChange])
 
   // Leaving the page (FAQ link, reload, closing the tab) drops the loaded tracks and
-  // any unsaved set, so ask the browser to confirm while there's something to lose.
+  // any unsaved set, so ask the browser to confirm while there's something to lose. An
+  // opened set's own files don't count: opening it again gets them back.
+  const atRisk = unsaved || tracks.some((t) => !savedRefs.has(t.contentHash))
   useEffect(() => {
-    if (tracks.length === 0 && !unsaved) return
+    if (!atRisk) return
     const warn = (e: BeforeUnloadEvent) => e.preventDefault()
     window.addEventListener('beforeunload', warn)
     return () => window.removeEventListener('beforeunload', warn)
-  }, [tracks.length, unsaved])
+  }, [atRisk])
 
   // Take tracks a tool page already analyzed (BPM & key finder → "Build a set").
   useEffect(() => {
     registerTrackReceiver(({ tracks: incoming, analyses: incomingAnalyses }) => {
-      setTracks((prev) => {
-        const byHash = new Map(prev.map((t) => [t.contentHash, t]))
-        for (const t of incoming) byHash.set(t.contentHash, t)
-        return [...byHash.values()]
-      })
+      setTracks((prev) => mergeTracks(prev, incoming))
       setAnalyses((prev) => ({ ...prev, ...incomingAnalyses }))
     })
     return () => registerTrackReceiver(null)
@@ -228,6 +250,13 @@ export default function SetBuilder({
       setSetName(name)
       setSaved({ edit: opened, name })
       setNotice(null)
+      const loaded = new Set(tracks.map((t) => t.contentHash))
+      openedRef.current = {
+        needed: aside.map((t) => t.hash).filter((id) => !loaded.has(id)),
+        knownIds: new Set(features.keys()),
+      }
+      setOpened(openedRef.current)
+      setReconnect({ ...PICK_FOLDER, phase: 'checking' })
       return true
     })
     return () => registerReceiver(null)
@@ -261,8 +290,7 @@ export default function SetBuilder({
   }, [undo, redo])
 
   // ── adding tracks ─────────────────────────────────────────────────────────
-  const analyzePending = async (list: TrackFile[]) => {
-    const pending = list.filter((t) => !isFeatures(analyses[t.contentHash]))
+  const analyzeTracks = useCallback(async (pending: TrackFile[]) => {
     if (pending.length === 0) return
     let done = 0
     let failed = 0
@@ -294,7 +322,45 @@ export default function SetBuilder({
         duration_sec: Math.round((performance.now() - startedAt) / 1000),
       })
     }
-  }
+  }, [])
+
+  /**
+   * Give the open set its files back: previews work again and gaps get analyzed. Does
+   * nothing if another set was opened while the files were being read.
+   */
+  const attachFiles = useCallback(
+    async (found: PickedFile[], isKnown: (id: string) => boolean) => {
+      const set = openedRef.current
+      const ingested = await ingestFiles(found)
+      if (openedRef.current !== set) return
+      setTracks((prev) => mergeTracks(prev, ingested))
+      void rememberFiles(ingested).catch(() => {})
+      await analyzeTracks(ingested.filter((t) => !isKnown(t.contentHash)))
+    },
+    [analyzeTracks],
+  )
+
+  // On opening a set, quietly get back whatever the browser already allows.
+  useEffect(() => {
+    if (!opened) return
+    const isCurrent = () => openedRef.current === opened
+    void (async () => {
+      let links: FileLink[] = []
+      try {
+        links = await getFileLinks(opened.needed)
+        const found = await openLinked(links, false)
+        if (found.length > 0 && isCurrent()) {
+          await attachFiles(found, (id) => opened.knownIds.has(id))
+          trackEvent('tracks_reconnected', { via: 'auto', track_count: found.length })
+        }
+      } catch {
+        // The button still offers to pick the folder.
+      }
+      if (isCurrent()) {
+        setReconnect({ phase: 'ready', links, askPermission: links.some((l) => l.root) })
+      }
+    })()
+  }, [opened, attachFiles])
 
   const addTracks = async (
     pick: () => Promise<Awaited<ReturnType<typeof pickAudioFiles>>>,
@@ -306,13 +372,10 @@ export default function SetBuilder({
     setBusy(true)
     try {
       const ingested = await ingestFiles(picked, { onProgress: setProgress })
-      setTracks((prev) => {
-        const byHash = new Map(prev.map((t) => [t.contentHash, t]))
-        for (const t of ingested) byHash.set(t.contentHash, t)
-        return [...byHash.values()]
-      })
+      setTracks((prev) => mergeTracks(prev, ingested))
       setProgress(null)
-      await analyzePending(ingested)
+      if (sets.currentId) void rememberFiles(ingested).catch(() => {})
+      await analyzeTracks(ingested.filter((t) => !featuresOf(t.contentHash)))
     } finally {
       setBusy(false)
     }
@@ -429,7 +492,67 @@ export default function SetBuilder({
     )
     setSetName(name)
     setSaved({ edit, name })
+    // So the next visit can open the files again. Nothing to do where it can't.
+    void rememberFiles(tracks).catch(() => {})
     trackEvent('set_saved', { track_count: edit.order.length })
+  }
+
+  /** From the button: one permission question, or pick the folder the tracks are in. */
+  const reconnectTracks = async () => {
+    const set = openedRef.current
+    const order = new Set(edit.order)
+    const needed = [...new Set([...order, ...edit.benched])].filter((id) => !files.has(id))
+    const links = reconnect.links.filter((l) => needed.includes(l.hash))
+    const via = reconnect.askPermission && links.some((l) => l.root) ? 'permission' : 'folder'
+    setNotice(null)
+    setReconnect((r) => ({ ...r, phase: 'busy' }))
+    let message: string | null = null
+    try {
+      let found: PickedFile[]
+      if (via === 'permission') {
+        found = await openLinked(links, true)
+        if (found.length === 0) {
+          message = 'Couldn’t open your tracks. Reconnect again to pick their folder.'
+        }
+      } else {
+        const startIn = links.find((l) => l.handle)?.handle
+        const entries = await (isDirectoryPickerSupported() ? chooseFolder(startIn) : chooseFiles())
+        if (!entries) {
+          // Chrome refuses some folders outright, Downloads among them.
+          message = 'No folder picked. You can also select the tracks with + Add tracks.'
+          return
+        }
+        found = await findInFolder(
+          entries,
+          needed.map((id) => ({
+            hash: id,
+            fileName: display.get(id)?.fileName ?? '',
+            durationSec: featuresOf(id)?.durationSec,
+          })),
+        )
+        if (found.length === 0) message = 'None of this set’s tracks are in there.'
+      }
+      trackEvent('tracks_reconnected', {
+        via,
+        track_count: found.length,
+        failed_count: needed.length - found.length,
+      })
+      if (found.length === 0) return
+      const inSet = needed.filter((id) => order.has(id)).length
+      const foundInSet = found.filter((f) => f.knownHash && order.has(f.knownHash)).length
+      if (foundInSet < inSet) {
+        message = `Found ${foundInSet} of ${inSet} tracks. Reconnect again to look in another folder.`
+      }
+      await attachFiles(found, (id) => !!featuresOf(id))
+    } catch {
+      message = 'That didn’t work. Reconnect again to pick the folder.'
+    } finally {
+      if (openedRef.current === set) {
+        // Whatever happened, the next try lets the DJ choose.
+        setReconnect((r) => ({ ...r, phase: 'ready', askPermission: false }))
+        if (message) setNotice({ text: message })
+      }
+    }
   }
 
   const previewJunction = (info: TransitionInfo) => {
@@ -521,13 +644,7 @@ export default function SetBuilder({
   }
 
   const missing = edit.order && built ? edit.order.length - built.order.length : 0
-  const silent = built ? built.order.filter((t) => !files.has(t.id)).length : 0
-  const setNote =
-    missing > 0
-      ? `${missing} of ${edit.order!.length} tracks aren't analyzed in this browser. Add the same files and they'll slot back in.`
-      : silent > 0
-        ? 'Add the same files again to hear previews.'
-        : null
+  const withoutFile = (edit.order ?? []).filter((id) => !files.has(id)).length
   const arcChanged = hasSet && arc !== edit.arc
 
   const statusOf = (id: string) => {
@@ -632,7 +749,22 @@ export default function SetBuilder({
       {/* ── Set header (arc band) ───────────────────────────────── */}
       {built && (
         <div className="mb-4 rounded-xl border border-neutral-800 bg-neutral-900/95 p-4">
-          {setNote && <p className="mb-2 text-xs text-signal-500">{setNote}</p>}
+          {withoutFile > 0 && reconnect.phase !== 'checking' && (
+            <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-signal-500/10 px-3 py-2">
+              <p className="min-w-0 flex-1 basis-52 text-xs text-neutral-300">
+                {missing > 0
+                  ? `${missing} of ${edit.order!.length} tracks aren't analyzed in this browser.`
+                  : 'Previews need your files.'}
+              </p>
+              <button
+                className={ui.build}
+                onClick={() => void reconnectTracks()}
+                disabled={busy || reconnect.phase === 'busy'}
+              >
+                {reconnect.phase === 'busy' ? 'Reconnecting…' : 'Reconnect my tracks'}
+              </button>
+            </div>
+          )}
           <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="font-mono text-lg tabular-nums text-signal-500">
               {built.transitions.length > 0 ? `${(built.totalScore * 100).toFixed(0)}%` : '—'}
@@ -844,6 +976,12 @@ export default function SetBuilder({
       </div>
     </div>
   )
+}
+
+function mergeTracks(current: TrackFile[], incoming: TrackFile[]): TrackFile[] {
+  const byHash = new Map(current.map((t) => [t.contentHash, t]))
+  for (const t of incoming) byHash.set(t.contentHash, t)
+  return [...byHash.values()]
 }
 
 function isFeatures(a: Analysis | undefined): a is TrackFeatures {

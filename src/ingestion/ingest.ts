@@ -26,10 +26,13 @@ export async function ingestFiles(
   const byHash = new Map<string, TrackFile>()
   let done = 0
 
-  for (const { file, handle, relativePath, folder } of picked) {
+  for (const { file, handle, relativePath, folder, root, knownHash } of picked) {
     onProgress?.({ done, total: picked.length, current: file.name })
     try {
-      const [contentHash, tags] = await Promise.all([computeContentHash(file), readTags(file)])
+      const [contentHash, tags] = await Promise.all([
+        knownHash ?? computeContentHash(file),
+        readTags(file),
+      ])
       if (!byHash.has(contentHash)) {
         byHash.set(contentHash, {
           id: contentHash,
@@ -37,6 +40,7 @@ export async function ingestFiles(
           name: file.name,
           relativePath,
           ...(folder ? { folder } : {}),
+          ...(root ? { root } : {}),
           size: file.size,
           contentHash,
           tags,

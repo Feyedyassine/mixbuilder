@@ -26,6 +26,8 @@ export interface TrackFile {
    * `<input>` fallback path.
    */
   handle?: FileSystemFileHandle
+  /** The folder picked with "Add folder", where the browser hands it out. */
+  root?: FileSystemDirectoryHandle
 }
 
 /** Metadata read from the file's tags. All optional; display-only. */
