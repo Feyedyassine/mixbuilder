@@ -1,5 +1,6 @@
 import { idbRequest } from '@/storage/idb-cache'
-import type { ArcName } from '@/sequencing/arc'
+import { nearestArc, type ArcName } from '@/sequencing/arc'
+import { planFromArc, type SetPlan } from '@/sequencing/plan'
 import type { TrackFeatures } from '@/analysis/feature-schema'
 import type { TrackDisplay } from '@/export/build'
 
@@ -26,13 +27,19 @@ export interface SavedTrackRef {
 
 export interface SavedSetData {
   version: 1
+  /** All there was before `plan`; now the named arc closest to it. */
   arc: ArcName
+  plan?: SetPlan
   tracks: SavedTrackRef[]
   /** Hashes the DJ pinned in place. Absent in sets saved before pins existed. */
   pinned?: string[]
-  /** Tracks kept aside for this set. */
+  /** Tracks that aren't in the set but belong to it. */
   bench?: SavedTrackRef[]
+  /** Which of those the DJ took out. Absent in older sets, where it's all of them. */
+  out?: string[]
 }
+
+export const planOf = (data: SavedSetData): SetPlan => data.plan ?? planFromArc(data.arc)
 
 export interface SavedSetRecord {
   id: string
@@ -68,15 +75,18 @@ export function toTrackRef(
 }
 
 export function serializeSet(
-  set: { arc: ArcName; order: string[]; pinned: string[]; bench: string[] },
+  set: { plan: SetPlan; order: string[]; pinned: string[]; bench: string[]; out: string[] },
   refFor: (hash: string) => SavedTrackRef,
 ): SavedSetData {
   return {
     version: 1,
-    arc: set.arc,
+    arc: set.plan.arc === 'custom' ? nearestArc(set.plan.energy) : set.plan.arc,
+    plan: set.plan,
     tracks: set.order.map(refFor),
     ...(set.pinned.length ? { pinned: set.pinned } : {}),
-    ...(set.bench.length ? { bench: set.bench.map(refFor) } : {}),
+    ...(set.bench.length
+      ? { bench: set.bench.map(refFor), out: set.out.filter((id) => set.bench.includes(id)) }
+      : {}),
   }
 }
 

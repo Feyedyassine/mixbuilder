@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { ARC_LABELS } from '@/sequencing/arc'
+import { ARC_CURVES, ARC_LABELS } from '@/sequencing/arc'
+import { planFromArc } from '@/sequencing/plan'
 import { fetchShare } from '@/share/api'
 import { tracklistText } from '@/share/build'
 import type { SharedSet } from '@/share/schema'
@@ -84,6 +85,7 @@ export default function SharedSetView({ id }: { id: string }) {
     await saveSet(set.name, {
       version: 1,
       arc: set.arc,
+      ...(set.curve ? { plan: { ...planFromArc(set.arc), arc: 'custom', energy: set.curve } } : {}),
       tracks: set.tracks.map((t) => ({
         hash: t.hash,
         fileName: '',
@@ -108,12 +110,13 @@ export default function SharedSetView({ id }: { id: string }) {
             {(set.flow * 100).toFixed(0)}%
           </span>
           <span className="text-sm text-neutral-400">
-            flow · {ARC_LABELS[set.arc]} · {set.tracks.length} tracks
+            flow · {set.curve ? 'Own energy curve' : ARC_LABELS[set.arc]} · {set.tracks.length}{' '}
+            tracks
           </span>
         </div>
         <ArcChart
           energies={set.tracks.map((t) => t.energy / 10)}
-          arc={set.arc}
+          target={set.curve ?? ARC_CURVES[set.arc]}
           className="mt-3 h-14 w-full"
         />
         <div className="mt-3 flex flex-wrap gap-2">

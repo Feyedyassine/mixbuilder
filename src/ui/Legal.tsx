@@ -50,7 +50,7 @@ export function PrivacyPolicy() {
       <Section heading="What we collect">
         <p>
           Only anonymous usage data, through Google Analytics (see below). This includes how the app
-          is used — for example how many tracks were added, which energy arc was picked and which
+          is used — for example how many tracks were added, which set options were chosen and which
           export format was chosen — and, once per visit, your device&apos;s rough capabilities
           (whether the browser supports graphics acceleration, and CPU cores and memory in broad
           ranges). It never includes track titles, file names or audio.
@@ -61,7 +61,7 @@ export function PrivacyPolicy() {
       <Section heading="Shared sets">
         <p>
           When you click Share, a snapshot of the set is stored on our server so anyone with the
-          link can view it: the set&apos;s name, energy arc and flow scores, and each track&apos;s
+          link can view it: the set&apos;s name, energy curve and flow scores, and each track&apos;s
           title, artist, BPM, key, energy level and an anonymous audio fingerprint (a hash of the
           file, which cannot be turned back into audio). File names, file locations and audio are
           never shared. Shared links do not expire; to have a shared set removed, email us the link.

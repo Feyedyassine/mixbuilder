@@ -1,5 +1,5 @@
 import type { SectionLabel, TrackFeatures } from '@/analysis/feature-schema'
-import { ARC_PRESETS, type ArcName } from '@/sequencing/arc'
+import { curveAt, type CurvePoint } from '@/sequencing/arc'
 import { areaPath, linePath, pointsToArea, pointsToLine, scalePoints } from './chart-utils'
 import { SECTION_COLORS, camelotColor, camelotColorMuted } from './colors'
 
@@ -56,31 +56,29 @@ export function SectionWaveform({
   )
 }
 
-/** Whole-set energy line (actual, filled) over the target arc (dashed). */
+/** Whole-set energy line (actual, filled) over the curve it was built for (dashed). */
 export function ArcChart({
   energies,
-  arc,
+  target,
   className = 'h-14 w-full',
 }: {
   energies: number[]
-  arc: ArcName
+  target: CurvePoint[]
   className?: string
 }) {
   const W = 800
   const H = 80
-  const preset = ARC_PRESETS[arc]
-  const target =
-    energies.length > 1
-      ? energies.map((_, i) => preset(i / (energies.length - 1)).energy)
-      : [preset(0.5).energy]
+  const curve = curveAt(target)
+  const wanted = Array.from({ length: 41 }, (_, i) => curve(i / 40))
 
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className={className} preserveAspectRatio="none">
       <path d={areaPath(energies, W, H)} fill="rgba(245,166,35,0.10)" />
       <path
-        d={linePath(target, W, H)}
+        d={linePath(wanted, W, H)}
         fill="none"
-        stroke="#4b5563"
+        stroke="#818cf8"
+        strokeOpacity={0.8}
         strokeWidth={1.5}
         strokeDasharray="6 5"
       />

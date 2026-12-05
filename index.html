@@ -42,7 +42,7 @@
         "@type": "WebApplication",
         "name": "mixbuilder",
         "url": "https://www.mixbuilder.io/",
-        "description": "Free, browser-based DJ set builder. Analyzes each track's BPM, key (Camelot), energy and structure, then sequences them into a DJ set with harmonic transitions and a chosen energy arc. Audio never leaves your device.",
+        "description": "Free, browser-based DJ set builder. Analyzes each track's BPM, key (Camelot), energy and structure, then sequences them into a DJ set with harmonic transitions, along the energy curve and for the length you choose. Audio never leaves your device.",
         "applicationCategory": "MultimediaApplication",
         "operatingSystem": "Any (web browser)",
         "isAccessibleForFree": true,
@@ -50,7 +50,9 @@
         "featureList": [
           "BPM, key and energy detection in the browser",
           "Harmonic mixing with the Camelot wheel",
-          "Energy arcs: warm-up, peak-time, journey, flat",
+          "Energy curve you can draw yourself, or start from warm-up, peak-time, journey or flat",
+          "BPM curve, or tempo that follows the best mixes",
+          "Set length in minutes: picks the tracks that fit",
           "Transition mix points with preview",
           "Export to Rekordbox XML, M3U8 playlist or set sheet"
         ],
@@ -171,8 +173,10 @@
                     >3</span
                   >
                   <div class="min-w-0">
-                    <p class="text-sm text-neutral-200">Pick an energy arc</p>
-                    <p class="text-xs text-neutral-500">mixbuilder sequences a set that flows.</p>
+                    <p class="text-sm text-neutral-200">Shape your set</p>
+                    <p class="text-xs text-neutral-500">
+                      Draw the energy curve and choose how long to play.
+                    </p>
                   </div>
                 </li>
                 <li class="flex gap-3">

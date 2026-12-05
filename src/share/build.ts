@@ -1,3 +1,5 @@
+import { nearestArc } from '@/sequencing/arc'
+import type { SetPlan } from '@/sequencing/plan'
 import type { SequencedSet } from '@/sequencing/sequencer'
 import type { TrackDisplay } from '@/export/build'
 import { SHARE_VERSION, type SharedSet } from './schema'
@@ -13,11 +15,17 @@ export function buildSharedSet(
   set: SequencedSet,
   displayById: Map<string, TrackDisplay>,
   name: string,
+  plan: SetPlan,
 ): SharedSet {
   return {
     version: SHARE_VERSION,
     name: name.trim().slice(0, 80) || 'Untitled set',
-    arc: set.arc,
+    ...(plan.arc === 'custom'
+      ? {
+          arc: nearestArc(plan.energy),
+          curve: plan.energy.map(({ x, y }) => ({ x: round(x, 3), y: round(y, 3) })),
+        }
+      : { arc: plan.arc }),
     flow: round(clamp(set.totalScore, 0, 1), 3),
     transitions: set.transitions.map((t) => round(clamp(t.score.total, 0, 1), 3)),
     tracks: set.order.map((t, i) => {

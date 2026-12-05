@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { planFromArc } from '@/sequencing/plan'
 import {
   EMPTY_EDIT,
   addPlaced,
@@ -17,7 +18,7 @@ import {
 
 const built = (patch: Partial<SetEdit> = {}): SetEdit => ({
   order: ['a', 'b', 'c', 'd'],
-  arc: 'journey',
+  plan: planFromArc('journey'),
   pinned: [],
   benched: [],
   ...patch,
@@ -50,9 +51,10 @@ describe('set edits', () => {
   })
 
   it('starts over with nothing pinned or left out', () => {
-    expect(startOver(built({ arc: 'peak', pinned: ['a'], benched: ['z'] }))).toEqual({
+    const plan = planFromArc('peak')
+    expect(startOver(built({ plan, pinned: ['a'], benched: ['z'] }))).toEqual({
       ...EMPTY_EDIT,
-      arc: 'peak',
+      plan,
     })
   })
 
@@ -66,11 +68,21 @@ describe('set edits', () => {
 })
 
 describe('pinnedSlots', () => {
+  const slots = (pinned: string[], count: number) =>
+    Object.fromEntries(pinnedSlots(['a', 'b', 'c', 'd', 'e'], pinned, count))
+
   it('holds each pinned track at its current position', () => {
-    expect([...pinnedSlots(['a', 'b', 'c'], ['c', 'a'])]).toEqual([
-      ['a', 0],
-      ['c', 2],
-    ])
+    expect(slots(['d', 'a'], 5)).toEqual({ a: 0, d: 3 })
+  })
+
+  it('keeps the closing track last when the set gets longer or shorter', () => {
+    expect(slots(['a', 'e'], 8)).toEqual({ a: 0, e: 7 })
+    expect(slots(['a', 'e'], 3)).toEqual({ a: 0, e: 2 })
+  })
+
+  it('moves pinned tracks up, in order, when the set gets too short for them', () => {
+    expect(slots(['c', 'd', 'e'], 3)).toEqual({ c: 0, d: 1, e: 2 })
+    expect(slots(['b', 'd'], 3)).toEqual({ b: 1, d: 2 })
   })
 })
 
@@ -82,7 +94,7 @@ describe('undo history', () => {
   it('undoes and redoes every kind of edit', () => {
     let h = commit(start, (s) => moveTo(s, 'd', 'a'))
     h = commit(h, (s) => bench(s, 'b'))
-    h = commit(h, (s) => applyBuild(s, ['c', 'a', 'd'], 'flat'))
+    h = commit(h, (s) => applyBuild(s, ['c', 'a', 'd'], planFromArc('flat')))
     const last = h.present
     h = historyReducer(h, { type: 'undo' })
     h = historyReducer(h, { type: 'undo' })

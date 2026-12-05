@@ -4,7 +4,7 @@
 const STEPS: { title: string; body: string }[] = [
   { title: 'Add your tracks', body: 'They stay on your device — nothing is uploaded.' },
   { title: 'We analyze each one', body: 'BPM, key, energy, and structure, right in your browser.' },
-  { title: 'Pick an energy arc', body: 'mixbuilder sequences a set that flows.' },
+  { title: 'Shape your set', body: 'Draw the energy curve and choose how long to play.' },
   { title: 'Export or save', body: 'Rekordbox, M3U8, or a printable set sheet.' },
 ]
 

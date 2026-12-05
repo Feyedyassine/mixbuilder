@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { computeFits } from '@/sequencing/fit'
 import { makeTrack } from '@/sequencing/fixtures'
-import { optimizeSet, type AnalyzedTrack } from '@/sequencing/sequencer'
+import type { AnalyzedTrack } from '@/sequencing/sequencer'
 
 // A coherent tech-house-ish set: ~124 BPM, instrumental, moderate texture.
 function techHouseSet(): AnalyzedTrack[] {
@@ -74,16 +74,5 @@ describe('computeFits', () => {
     const half = computeFits(set).find((f) => f.id === 'half')!
     expect(half.isMisfit).toBe(true)
     expect(half.bridge).toMatch(/double-time/)
-  })
-})
-
-describe('bench (exclusion from optimization)', () => {
-  it('excludes benched tracks and keeps the rest', () => {
-    const all = techHouseSet()
-    const benched = new Set(['th2'])
-    const active = all.filter((t) => !benched.has(t.id))
-    const set = optimizeSet(active, { seed: 1 })
-    expect(set.order.map((t) => t.id)).not.toContain('th2')
-    expect(set.order).toHaveLength(all.length - 1)
   })
 })

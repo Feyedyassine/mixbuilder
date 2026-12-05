@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import {
   chooseFiles,
   chooseFolder,
@@ -30,33 +30,32 @@ import {
   type SetEdit,
 } from '@/state/set-editor'
 import {
+  arrange,
   insertWhereBest,
-  optimizeSet,
+  preparePool,
+  relativeEnergy,
   sequenceInOrder,
+  setMinutes,
+  trackCount,
   type AnalyzedTrack,
   type TransitionInfo,
 } from '@/sequencing/sequencer'
 import { computeFits, type TrackFit } from '@/sequencing/fit'
-import { ARC_LABELS, type ArcName } from '@/sequencing/arc'
+import { formatMinutes, samePlan, type SetPlan } from '@/sequencing/plan'
 import { setOverride } from '@/storage/overrides'
 import { applyOverride } from '@/storage/feature-resolver'
 import { getFileLinks, rememberFiles, type FileLink } from '@/storage/file-links'
-import { serializeSet, toTrackRef, type SavedTrackRef } from '@/storage/sets-store'
+import { planOf, serializeSet, toTrackRef, type SavedTrackRef } from '@/storage/sets-store'
 import { buildSetExport, type TrackDisplay } from '@/export/build'
 import { toM3U8 } from '@/export/m3u8'
 import { toRekordboxXml } from '@/export/rekordbox'
 import { toSetSheet } from '@/export/setsheet'
 import { downloadText, safeFileStem } from '@/export/download'
-import ArcPicker from '@/ui/ArcPicker'
 import BenchList, { type BenchRow } from '@/ui/BenchList'
+import BuilderBar from '@/ui/BuilderBar'
 import Hero from '@/ui/Hero'
-import {
-  HistoryButton,
-  Popover,
-  RemoveButton,
-  TrackCore,
-  type Correction,
-} from '@/ui/builder-parts'
+import { Popover, RemoveButton, TrackCore, type Correction } from '@/ui/builder-parts'
+import { bpmRangeOf, previewOf } from '@/ui/plan-preview'
 import SetList, { type SetRow } from '@/ui/SetList'
 import { ui } from '@/ui/styles'
 import { ArcChart, SectionLegend } from '@/ui/track-visuals'
@@ -79,6 +78,7 @@ interface Notice {
 }
 
 const NOTICE_MS = 6000
+const BENCH_ORDER: Record<BenchRow['kind'], number> = { new: 0, out: 1, spare: 2 }
 
 /** Getting an opened set's files back, which the browser forgets between visits. */
 interface Reconnect {
@@ -100,7 +100,14 @@ export default function SetBuilder({
   const [savedRefs, setSavedRefs] = useState<ReadonlyMap<string, SavedTrackRef>>(new Map())
   const [analyses, setAnalyses] = useState<Record<string, Analysis>>({})
   const { edit, canUndo, canRedo, commit, undo, redo, reset } = useSetEditor()
-  const [arc, setArc] = useState<ArcName>('journey')
+  // The plan while the DJ is changing it. Rebuild makes it the set's own (`edit.plan`). It
+  // only counts for the plan it started from, so undoing a build or opening a set drops it.
+  const [draft, setDraft] = useState<{ from: SetPlan; plan: SetPlan } | null>(null)
+  const [drawing, setDrawing] = useState(false)
+  // Until the DJ decides, the panel is open before the first build and closed after.
+  const [panelOpen, setPanelOpen] = useState<boolean | null>(null)
+  /** Added since the last build. */
+  const [newIds, setNewIds] = useState<ReadonlySet<string>>(new Set())
   const [progress, setProgress] = useState<IngestProgress | null>(null)
   const [analyzeProgress, setAnalyzeProgress] = useState<{ done: number; total: number } | null>(
     null,
@@ -133,6 +140,8 @@ export default function SetBuilder({
   const { registerReceiver } = sets
 
   const hasSet = edit.order !== null
+  const plan = draft?.from === edit.plan ? draft.plan : edit.plan
+  const showPanel = panelOpen ?? !hasSet
   const unsaved = hasSet && (!sets.currentId || saved?.edit !== edit || saved.name !== setName)
 
   // ── derived views ─────────────────────────────────────────────────────────
@@ -155,6 +164,27 @@ export default function SetBuilder({
   }
   const titleOf = (id: string) => display.get(id)?.title ?? id
 
+  const libraryIds = useMemo(
+    () => [...new Set([...savedRefs.keys(), ...tracks.map((t) => t.contentHash)])],
+    [savedRefs, tracks],
+  )
+  const reserveIds = edit.order ? libraryIds.filter((id) => !edit.order!.includes(id)) : []
+
+  // Energy is judged against everything the DJ has here, so it means the same thing in
+  // the curves, the set and the next rebuild.
+  const library = useMemo(
+    () =>
+      libraryIds.flatMap((id): AnalyzedTrack[] => {
+        const a = analyses[id]
+        return isFeatures(a) ? [{ id, features: a }] : []
+      }),
+    [libraryIds, analyses],
+  )
+  const energies = useMemo(() => {
+    const relative = relativeEnergy(library.map((t) => t.features))
+    return new Map(library.map((t, i) => [t.id, relative[i]!]))
+  }, [library])
+
   // The set on screen is always the edited order scored with the current analysis, so
   // every edit and BPM/key correction shows up at once. Tracks without analysis here
   // keep their place in `edit.order` and slot back in once their file is added.
@@ -164,18 +194,54 @@ export default function SetBuilder({
       const a = analyses[id]
       return isFeatures(a) ? [{ id, features: a }] : []
     })
-    return sequenceInOrder(list, { arc: edit.arc })
-  }, [edit.order, edit.arc, analyses])
+    return sequenceInOrder(list, energies)
+  }, [edit.order, analyses, energies])
 
-  const libraryIds = useMemo(
-    () => [...new Set([...savedRefs.keys(), ...tracks.map((t) => t.contentHash)])],
-    [savedRefs, tracks],
+  // What a (re)build picks from: everything the DJ didn't take out.
+  const pool = useMemo(
+    () =>
+      preparePool(
+        library.filter((t) => !edit.benched.includes(t.id)),
+        energies,
+      ),
+    [library, energies, edit.benched],
   )
-  const reserveIds = edit.order ? libraryIds.filter((id) => !edit.order!.includes(id)) : []
-  /** What a (re)build works with: what's in the set, or everything not left out. */
-  const pool = built
-    ? built.order.map((t) => t.id)
-    : libraryIds.filter((id) => featuresOf(id) && !edit.benched.includes(id))
+  const pinnedHere = useMemo(
+    () => edit.pinned.filter((id) => pool.ids.includes(id)),
+    [edit.pinned, pool],
+  )
+  /** The set a plan gives. `quick` is for redrawing while a curve is being dragged. */
+  const setFor = useCallback(
+    (wanted: SetPlan, quick = false) => {
+      const count = Math.max(trackCount(pool, wanted), pinnedHere.length)
+      const current = (edit.order ?? []).filter((id) => pool.ids.includes(id))
+      return arrange(pool, {
+        plan: wanted,
+        count,
+        slots: pinnedSlots(current, pinnedHere, count),
+        ...(quick ? { iterations: 6000 } : {}),
+      })
+    },
+    [pool, pinnedHere, edit.order],
+  )
+  const shownPlan = useDeferredValue(plan)
+  const preview = useMemo(() => {
+    if (!showPanel || busy || pool.ids.length < 2) return null
+    const order = setFor(shownPlan, drawing)
+    const byId = new Map(library.map((t) => [t.id, t.features]))
+    return previewOf(
+      order.map((id) => byId.get(id)!),
+      order.map((id) => energies.get(id)!),
+    )
+  }, [showPanel, busy, pool, setFor, shownPlan, drawing, library, energies])
+  const bpmRange = useMemo(
+    () =>
+      bpmRangeOf(
+        library.map((t) => t.features.tempo.bpm),
+        edit.plan.bpm,
+      ),
+    [library, edit.plan.bpm],
+  )
 
   // How well each library track sits with the others, before the first build.
   const fitsById = useMemo(() => {
@@ -214,6 +280,7 @@ export default function SetBuilder({
   useEffect(() => {
     registerTrackReceiver(({ tracks: incoming, analyses: incomingAnalyses }) => {
       setTracks((prev) => mergeTracks(prev, incoming))
+      setNewIds((prev) => new Set([...prev, ...incoming.map((t) => t.contentHash)]))
       setAnalyses((prev) => ({ ...prev, ...incomingAnalyses }))
     })
     return () => registerTrackReceiver(null)
@@ -231,22 +298,25 @@ export default function SetBuilder({
       const order = data.tracks.map((t) => t.hash)
       const inSet = new Set(order)
       const aside = [...(data.bench ?? []), ...data.tracks]
+      const belongs = new Set(aside.map((t) => t.hash))
       const opened: SetEdit = {
         order,
-        arc: data.arc,
+        plan: planOf(data),
         pinned: (data.pinned ?? []).filter((id) => inSet.has(id)),
         // Files already loaded belong to other work, so they aren't "new" to this set.
         benched: [
           ...new Set([
-            ...(data.bench ?? []).map((t) => t.hash),
-            ...tracks.map((t) => t.contentHash),
+            ...(data.out ?? (data.bench ?? []).map((t) => t.hash)),
+            ...tracks.map((t) => t.contentHash).filter((id) => !belongs.has(id)),
           ]),
         ].filter((id) => !inSet.has(id)),
       }
       setSavedRefs(new Map(aside.map((t) => [t.hash, t])))
       setAnalyses((prev) => ({ ...prev, ...Object.fromEntries(features) }))
       reset(opened)
-      setArc(data.arc)
+      setDraft(null)
+      setPanelOpen(null)
+      setNewIds(new Set())
       setSetName(name)
       setSaved({ edit: opened, name })
       setNotice(null)
@@ -373,6 +443,10 @@ export default function SetBuilder({
     try {
       const ingested = await ingestFiles(picked, { onProgress: setProgress })
       setTracks((prev) => mergeTracks(prev, ingested))
+      if (hasSet) {
+        const added = ingested.map((t) => t.contentHash).filter((id) => !libraryIds.includes(id))
+        setNewIds((prev) => new Set([...prev, ...added]))
+      }
       setProgress(null)
       if (sets.currentId) void rememberFiles(ingested).catch(() => {})
       await analyzeTracks(ingested.filter((t) => !featuresOf(t.contentHash)))
@@ -395,37 +469,45 @@ export default function SetBuilder({
     trackEvent('set_edited', { action: kind })
   }
 
-  const slots = pinnedSlots(built ? pool : [], edit.pinned)
-  const allPinned = hasSet && pool.length > 0 && slots.size === pool.length
+  const canBuild = pool.ids.length >= 2
+  const allPinned = hasSet && canBuild && pinnedHere.length >= Math.max(2, trackCount(pool, plan))
 
   const buildSet = () => {
-    if (pool.length < 2) return
-    const result = optimizeSet(
-      pool.map((id) => ({ id, features: featuresOf(id)! })),
-      { arc, slots },
-    )
-    const order = result.order.map((t) => t.id)
+    if (!canBuild) return
+    const order = setFor(plan)
+    trackEvent('set_built', {
+      track_count: order.length,
+      arc: plan.arc,
+      bpm_curve: plan.tempo,
+      match_keys: plan.matchKeys,
+      length_min: plan.minutes ?? 0,
+      rebuild: hasSet,
+      pinned_count: pinnedHere.length,
+    })
     // Tracks we have no analysis for can't be scored; keep them where they were.
     edit.order?.forEach((id, i) => {
       if (!featuresOf(id)) order.splice(Math.min(i, order.length), 0, id)
     })
-    trackEvent('set_built', {
-      track_count: pool.length,
-      arc,
-      rebuild: hasSet,
-      pinned_count: slots.size,
-    })
-    if (edit.arc === arc && edit.order?.every((id, i) => id === order[i])) {
-      setNotice({ text: 'Same result: this is already the best order I can find.' })
+    const unchanged =
+      samePlan(edit.plan, plan) &&
+      edit.order?.length === order.length &&
+      edit.order.every((id, i) => id === order[i])
+    setPanelOpen(null)
+    if (unchanged) {
+      setNotice({ text: 'Same result: this is already the best set I can find.' })
       return
     }
-    commit((s) => applyBuild(s, order, arc))
+    commit((s) => applyBuild(s, order, plan))
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+    setDraft(null)
+    setNewIds(new Set())
     setNotice(null)
   }
 
   // A separate set from here on: saving it won't overwrite the one that was open.
   const beginAgain = () => {
     act('start_over', startOver, { text: 'Back to all your tracks.', undo: true })
+    setPanelOpen(null)
     sets.setCurrentId(null)
   }
 
@@ -446,8 +528,9 @@ export default function SetBuilder({
       return features ? [{ id, features }] : []
     })
     const placed = insertWhereBest(built.order, extras, {
-      arc: edit.arc,
+      plan: edit.plan,
       pinned: new Set(edit.pinned),
+      energies,
     })
     const only = extras.length === 1 ? extras[0]!.id : undefined
     const position = only ? addPlaced(edit, placed).order!.indexOf(only) + 1 : 0
@@ -485,7 +568,13 @@ export default function SetBuilder({
     const name = setName.trim() || 'My set'
     await sets.save(
       serializeSet(
-        { arc: edit.arc, order: edit.order, pinned: edit.pinned, bench: reserveIds },
+        {
+          plan: edit.plan,
+          order: edit.order,
+          pinned: edit.pinned,
+          bench: reserveIds,
+          out: edit.benched,
+        },
         refFor,
       ),
       name,
@@ -501,7 +590,7 @@ export default function SetBuilder({
   const reconnectTracks = async () => {
     const set = openedRef.current
     const order = new Set(edit.order)
-    const needed = [...new Set([...order, ...edit.benched])].filter((id) => !files.has(id))
+    const needed = [...new Set([...order, ...libraryIds])].filter((id) => !files.has(id))
     const links = reconnect.links.filter((l) => needed.includes(l.hash))
     const via = reconnect.askPermission && links.some((l) => l.root) ? 'permission' : 'folder'
     setNotice(null)
@@ -571,7 +660,7 @@ export default function SetBuilder({
 
   const exportAs = (kind: ExportKind, folder: MusicFolder | null) => {
     if (!built) return
-    const exp = buildSetExport(built, display, setName)
+    const exp = buildSetExport(built, display, setName, edit.plan)
     trackEvent('set_exported', {
       format: kind,
       track_count: built.order.length,
@@ -602,7 +691,7 @@ export default function SetBuilder({
     if (share?.for === order && share.status !== 'error') return
     setShare({ for: order, status: 'sharing' })
     try {
-      const id = await createShare(buildSharedSet(built, display, setName))
+      const id = await createShare(buildSharedSet(built, display, setName, edit.plan))
       setShare({ for: order, status: 'done', url: shareUrl(id) })
       trackEvent('set_shared', { track_count: built.order.length })
     } catch (e) {
@@ -645,7 +734,7 @@ export default function SetBuilder({
 
   const missing = edit.order && built ? edit.order.length - built.order.length : 0
   const withoutFile = (edit.order ?? []).filter((id) => !files.has(id)).length
-  const arcChanged = hasSet && arc !== edit.arc
+  const planChanged = !samePlan(plan, edit.plan)
 
   const statusOf = (id: string) => {
     const a = analyses[id]
@@ -672,81 +761,15 @@ export default function SetBuilder({
     }
   })
   const benchRows = reserveIds
-    .map((id): BenchRow => ({ ...rowBase(id), isNew: !edit.benched.includes(id) }))
-    .sort((a, b) => Number(b.isNew) - Number(a.isNew))
+    .map((id): BenchRow => ({
+      ...rowBase(id),
+      kind: edit.benched.includes(id) ? 'out' : newIds.has(id) ? 'new' : 'spare',
+    }))
+    .sort((a, b) => BENCH_ORDER[a.kind] - BENCH_ORDER[b.kind])
 
   return (
-    <div ref={rootRef} className="mx-auto w-full max-w-3xl">
-      {/* ── Console ─────────────────────────────────────────────── */}
-      <div className="mb-5 rounded-xl border border-neutral-800 bg-neutral-900/95 p-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            className={ui.ghost}
-            onClick={() => void addTracks(pickAudioFiles, 'files')}
-            disabled={busy}
-          >
-            + Add tracks
-          </button>
-          {isDirectoryPickerSupported() && (
-            <button
-              className={ui.ghost}
-              onClick={() => void addTracks(pickAudioDirectory, 'folder')}
-              disabled={busy}
-            >
-              Folder
-            </button>
-          )}
-          {status && (
-            <span
-              className={`font-mono text-xs ${
-                status.startsWith('analyzing') ? 'animate-pulse text-purple-400' : 'text-signal-500'
-              }`}
-            >
-              {status}
-            </span>
-          )}
-          {(hasSet || canUndo || canRedo) && (
-            <div className="ml-auto flex items-center gap-1.5">
-              {hasSet && (
-                <button
-                  className="px-2 text-xs text-neutral-500 transition hover:text-neutral-200"
-                  onClick={beginAgain}
-                  title="Back to all your tracks, to build from scratch"
-                >
-                  Start over
-                </button>
-              )}
-              <HistoryButton kind="undo" onClick={() => step('undo')} disabled={!canUndo} />
-              <HistoryButton kind="redo" onClick={() => step('redo')} disabled={!canRedo} />
-            </div>
-          )}
-        </div>
-
-        <div className="mt-3 flex items-end gap-3">
-          <div className="min-w-0 flex-1">
-            <ArcPicker value={arc} onChange={setArc} />
-          </div>
-          <button
-            className={`${ui.build} ${arcChanged ? 'ring-2 ring-signal-400 ring-offset-2 ring-offset-neutral-950' : ''}`}
-            onClick={buildSet}
-            disabled={busy || pool.length < 2 || allPinned}
-            title={
-              pool.length < 2
-                ? 'Add at least 2 analyzed tracks'
-                : allPinned
-                  ? 'Every track is pinned. Unpin some to rebuild'
-                  : slots.size > 0
-                    ? 'Reorders everything except your pinned tracks'
-                    : undefined
-            }
-          >
-            {hasSet ? 'Rebuild' : 'Build set'}
-            <span className="ml-1.5 font-mono text-xs opacity-70">{pool.length}</span>
-          </button>
-        </div>
-      </div>
-
-      {/* ── Set header (arc band) ───────────────────────────────── */}
+    <div ref={rootRef} className="mx-auto flex w-full max-w-3xl flex-1 flex-col">
+      {/* ── The set at a glance ─────────────────────────────────── */}
       {built && (
         <div className="mb-4 rounded-xl border border-neutral-800 bg-neutral-900/95 p-4">
           {withoutFile > 0 && reconnect.phase !== 'checking' && (
@@ -770,7 +793,11 @@ export default function SetBuilder({
               {built.transitions.length > 0 ? `${(built.totalScore * 100).toFixed(0)}%` : '—'}
             </span>
             <span className="text-sm text-neutral-400">
-              flow · {ARC_LABELS[edit.arc]} · {edit.order!.length} tracks
+              flow ·{' '}
+              <b className="font-medium text-neutral-200">
+                {formatMinutes(setMinutes(built.order.map((t) => t.features)))}
+              </b>{' '}
+              · {edit.order!.length} tracks
             </span>
             <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
               <input
@@ -846,28 +873,21 @@ export default function SetBuilder({
               </div>
             </div>
           </div>
-          {(edit.pinned.length > 0 || arcChanged) && (
+          {edit.pinned.length > 0 && (
             <p className="mb-2 flex flex-wrap items-baseline gap-x-2 text-xs text-neutral-400">
-              {edit.pinned.length > 0 && (
-                <>
-                  <span>
-                    {edit.pinned.length} pinned. Rebuild keeps{' '}
-                    {edit.pinned.length === 1 ? 'it' : 'them'} in place.
-                  </span>
-                  <button
-                    className="underline underline-offset-2 hover:text-neutral-200"
-                    onClick={() => act('unpin_all', unpinAll)}
-                  >
-                    Unpin all
-                  </button>
-                </>
-              )}
-              {arcChanged && (
-                <span className="text-signal-500">Rebuild to switch to {ARC_LABELS[arc]}.</span>
-              )}
+              <span>
+                {edit.pinned.length} pinned. Rebuild keeps{' '}
+                {edit.pinned.length === 1 ? 'it' : 'them'} in place.
+              </span>
+              <button
+                className="underline underline-offset-2 hover:text-neutral-200"
+                onClick={() => act('unpin_all', unpinAll)}
+              >
+                Unpin all
+              </button>
             </p>
           )}
-          <ArcChart energies={built.energies} arc={edit.arc} />
+          <ArcChart energies={built.energies} target={edit.plan.energy} />
           <SectionLegend />
         </div>
       )}
@@ -956,7 +976,45 @@ export default function SetBuilder({
         </ol>
       )}
 
-      <div role="status" className="pointer-events-none fixed inset-x-0 bottom-4 z-30 px-3">
+      <BuilderBar
+        open={showPanel}
+        onToggle={() => setPanelOpen(!showPanel)}
+        onAdd={() => void addTracks(pickAudioFiles, 'files')}
+        onAddFolder={
+          isDirectoryPickerSupported()
+            ? () => void addTracks(pickAudioDirectory, 'folder')
+            : undefined
+        }
+        busy={busy}
+        status={status}
+        history={{ canUndo, canRedo, step }}
+        build={{
+          label: hasSet ? 'Rebuild' : 'Build set',
+          onClick: buildSet,
+          disabled: busy || !canBuild || allPinned,
+          title: !canBuild
+            ? 'Add at least 2 analyzed tracks'
+            : allPinned
+              ? 'Every track is pinned. Unpin some to rebuild'
+              : pinnedHere.length > 0
+                ? 'Picks and orders everything except your pinned tracks'
+                : undefined,
+          due: hasSet && planChanged,
+        }}
+        plan={plan}
+        onPlan={(next) => setDraft({ from: edit.plan, plan: next })}
+        onDrawing={setDrawing}
+        preview={preview}
+        bpmRange={bpmRange}
+        available={setMinutes(library.map((t) => t.features))}
+        onCancel={planChanged && hasSet ? () => setDraft(null) : undefined}
+        onStartOver={hasSet ? beginAgain : undefined}
+      />
+
+      <div
+        role="status"
+        className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--builder-bar,0px)+0.5rem)] z-30 px-3"
+      >
         {notice && (
           <div className="pointer-events-auto mx-auto flex w-fit max-w-full items-center gap-3 rounded-lg border border-neutral-700 bg-neutral-900 px-4 py-2 text-sm text-neutral-200 shadow-2xl">
             <span className="min-w-0">{notice.text}</span>

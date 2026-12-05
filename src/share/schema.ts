@@ -1,4 +1,4 @@
-import { ARC_LABELS, type ArcName } from '../sequencing/arc'
+import { ARC_LABELS, type ArcName, type CurvePoint } from '../sequencing/arc'
 
 // Shared-set payload: what a "Share" link stores on the server. Used by both the
 // app and the Cloudflare Worker (worker/), so it must stay free of browser-only
@@ -17,14 +17,16 @@ export interface SharedTrack {
   artist?: string
   bpm: number
   camelot: string
-  /** Absolute energy, 1–10. */
+  /** 0–10, from the calmest to the most intense of the DJ's tracks. */
   energy: number
 }
 
 export interface SharedSet {
   version: typeof SHARE_VERSION
   name: string
+  /** The energy arc, or the closest one when the DJ drew their own (`curve`). */
   arc: ArcName
+  curve?: CurvePoint[]
   /** Mean transition score, 0–1. */
   flow: number
   /** Score of each transition, 0–1 (tracks.length − 1 entries). */
@@ -68,6 +70,20 @@ function parseTrack(input: unknown): SharedTrack | null {
   }
 }
 
+function parseCurve(input: unknown): CurvePoint[] | null {
+  if (!Array.isArray(input) || input.length < 2 || input.length > 12) return null
+  const curve: CurvePoint[] = []
+  for (const raw of input as unknown[]) {
+    if (typeof raw !== 'object' || raw === null) return null
+    const { x, y } = raw as Record<string, unknown>
+    if (!inRange(x, 0, 1) || !inRange(y, 0, 1)) return null
+    const before = curve.at(-1)
+    if (before && x <= before.x) return null
+    curve.push({ x, y })
+  }
+  return curve
+}
+
 /**
  * Validate untrusted input (a request body on the server, a response in the app)
  * and return a clean copy with only known fields, or null if anything is off.
@@ -80,6 +96,8 @@ export function parseSharedSet(input: unknown): SharedSet | null {
   if (!name) return null
   // Own keys only — `in` would also accept inherited names like 'toString'.
   if (typeof s.arc !== 'string' || !Object.hasOwn(ARC_LABELS, s.arc)) return null
+  const curve = s.curve === undefined ? undefined : parseCurve(s.curve)
+  if (curve === null) return null
   if (!inRange(s.flow, 0, 1)) return null
   if (!Array.isArray(s.tracks) || s.tracks.length < 2 || s.tracks.length > MAX_SHARED_TRACKS) {
     return null
@@ -101,6 +119,7 @@ export function parseSharedSet(input: unknown): SharedSet | null {
     version: SHARE_VERSION,
     name,
     arc: s.arc as ArcName,
+    ...(curve ? { curve } : {}),
     flow: s.flow,
     transitions: s.transitions as number[],
     tracks,

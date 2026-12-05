@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { parseSharedSet, type SharedSet } from '@/share/schema'
 import { buildSharedSet, tracklistText } from '@/share/build'
+import { evenly } from '@/sequencing/arc'
+import { planFromArc } from '@/sequencing/plan'
 import { sequenceInOrder, type AnalyzedTrack } from '@/sequencing/sequencer'
 import { makeTrack } from '@/sequencing/fixtures'
 import type { TrackDisplay } from '@/export/build'
@@ -44,6 +46,10 @@ describe('parseSharedSet', () => {
     ['inherited property as arc', { arc: 'toString' }],
     ['prototype key as arc', { arc: '__proto__' }],
     ['flow out of range', { flow: 1.5 }],
+    ['curve that is not a list', { curve: 'up' }],
+    ['curve with one point', { curve: [{ x: 0, y: 0 }] }],
+    ['curve going back in time', { curve: [0.5, 0.2].map((x) => ({ x, y: 0.5 })) }],
+    ['curve out of range', { curve: evenly(0.2, 3) }],
     ['transition count mismatch', { transitions: [] }],
     ['transition out of range', { transitions: [2] }],
     ['single track', { tracks: [valid().tracks[0]], transitions: [] }],
@@ -77,19 +83,20 @@ describe('buildSharedSet', () => {
     { id: hash('2'), features: makeTrack({ bpm: 300, camelot: '9A' }) },
     { id: hash('3'), features: makeTrack({ bpm: 126, camelot: '9B' }) },
   ]
-  const set = sequenceInOrder(tracks, { arc: 'warmup' })
+  const set = sequenceInOrder(tracks)
+  const warmup = planFromArc('warmup')
   const display = new Map<string, TrackDisplay>([
     [hash('1'), { fileName: 'one.mp3', title: 'One', artist: 'X' }],
     [hash('2'), { fileName: 'two.mp3', title: '' }],
   ])
 
   it('always produces a payload the server accepts', () => {
-    const shared = buildSharedSet(set, display, 'My set')
+    const shared = buildSharedSet(set, display, 'My set', warmup)
     expect(parseSharedSet(JSON.parse(JSON.stringify(shared)))).toEqual(shared)
   })
 
   it('keeps order and arc, clamps BPM and falls back for missing titles', () => {
-    const shared = buildSharedSet(set, display, '   ')
+    const shared = buildSharedSet(set, display, '   ', warmup)
     expect(shared.name).toBe('Untitled set')
     expect(shared.arc).toBe('warmup')
     expect(shared.tracks.map((t) => t.hash)).toEqual(tracks.map((t) => t.id))
@@ -97,6 +104,15 @@ describe('buildSharedSet', () => {
     expect(shared.tracks[1]!.title).toBe('two.mp3')
     expect(shared.tracks[2]!.title).toBe('Untitled')
     expect(shared.transitions).toHaveLength(2)
+  })
+
+  it('shares a curve the DJ drew, with the closest named arc next to it', () => {
+    const energy = evenly(0.1, 0.35, 0.5, 0.75, 0.9001)
+    const shared = buildSharedSet(set, display, 'Mine', { ...warmup, arc: 'custom', energy })
+    expect(shared.arc).toBe('warmup')
+    expect(shared.curve?.at(-1)).toEqual({ x: 1, y: 0.9 })
+    expect(parseSharedSet(JSON.parse(JSON.stringify(shared)))).toEqual(shared)
+    expect(buildSharedSet(set, display, 'Mine', warmup)).not.toHaveProperty('curve')
   })
 
   it('formats a plain-text tracklist', () => {

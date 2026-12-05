@@ -83,7 +83,15 @@ export default function App() {
             <SavedSetsMenu />
           </div>
         </header>
-        <main className={`flex-1 px-4 ${isLanding ? 'flex items-center py-4 sm:min-h-0' : 'py-8'}`}>
+        <main
+          className={`flex-1 px-4 ${
+            isLanding
+              ? 'flex items-center py-4 sm:min-h-0'
+              : page === 'app'
+                ? 'flex flex-col pt-8'
+                : 'py-8'
+          }`}
+        >
           {/* Kept mounted (just hidden) on other pages so an in-progress set survives navigation. */}
           <div
             className={
@@ -91,7 +99,8 @@ export default function App() {
                 ? 'hidden'
                 : isLanding
                   ? 'flex w-full flex-1 items-center justify-center sm:min-h-0 sm:overflow-hidden'
-                  : undefined
+                  : // Full height, so the bar sits at the bottom of the screen under a short set.
+                    'flex flex-1 flex-col'
             }
           >
             <SetBuilder onContentChange={setHasContent} />

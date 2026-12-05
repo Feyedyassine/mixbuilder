@@ -83,7 +83,7 @@ be configured to send the same two headers.
 ```
 src/
   analysis/    in-browser audio analysis pipeline (workers, WASM)
-  sequencing/  transition scoring + set optimizer (pure TS)
+  sequencing/  transition scoring, energy/BPM curves, picking and ordering tracks (pure TS)
   ingestion/   file pickers, metadata tags, content hashing
   ui/          React components
   state/       app state (Zustand)

@@ -6,7 +6,8 @@ import { toSetSheet } from '@/export/setsheet'
 import { buildSetExport } from '@/export/build'
 import { safeFileStem } from '@/export/download'
 import { parseMusicFolder } from '@/export/paths'
-import { optimizeSet, type AnalyzedTrack } from '@/sequencing/sequencer'
+import { DEFAULT_PLAN } from '@/sequencing/plan'
+import { sequenceInOrder, type AnalyzedTrack } from '@/sequencing/sequencer'
 import { makeTrack } from '@/sequencing/fixtures'
 
 const SAMPLE: SetExport = {
@@ -116,12 +117,13 @@ describe('buildSetExport', () => {
       { id: 'h2', features: makeTrack({ bpm: 125, camelot: '9A', key: 'E', scale: 'minor' }) },
       { id: 'h3', features: makeTrack({ bpm: 123, camelot: '7A' }) },
     ]
-    const set = optimizeSet(tracks, { seed: 1 })
+    const set = sequenceInOrder(tracks)
     const display = new Map([
       ['h1', { fileName: 'one.mp3', title: 'One', artist: 'X' }],
       ['h2', { fileName: 'two.mp3', title: 'Two' }],
     ])
-    const exp = buildSetExport(set, display, 'My Set')
+    const exp = buildSetExport(set, display, 'My Set', DEFAULT_PLAN)
+    expect(exp.arcLabel).toBe('Journey')
     expect(exp.tracks).toHaveLength(3)
     expect(exp.transitions).toHaveLength(2)
     expect(exp.tracks.find((t) => t.fileName === 'one.mp3')?.musicalKey).toBe('Am')

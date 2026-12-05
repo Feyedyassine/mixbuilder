@@ -26,7 +26,7 @@ export default function ConsentBanner() {
   return (
     <section
       aria-label="Analytics cookies"
-      className="fixed inset-x-0 bottom-0 z-40 p-3 sm:bottom-4 sm:flex sm:justify-center"
+      className="fixed inset-x-0 bottom-[var(--builder-bar,0px)] z-40 p-3 sm:flex sm:justify-center"
     >
       <div className="rounded-xl border border-neutral-800 bg-neutral-900 p-4 shadow-2xl sm:max-w-xl">
         <p className="text-sm text-neutral-300">

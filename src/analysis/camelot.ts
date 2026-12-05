@@ -66,3 +66,11 @@ export function parseKeyInput(input: string): string | null {
   const minor = m[3] === 'm' || m[3] === 'min' || m[3] === 'minor'
   return toCamelot(m[1]!.toUpperCase() + accidental, minor ? 'minor' : 'major') || null
 }
+
+/** Whether two keys mix in key: the same, next to each other, or relative major/minor. */
+export function inKey(a: string, b: string): boolean {
+  if (!keyOfCamelot(a) || !keyOfCamelot(b)) return false
+  const apart = Math.abs(parseInt(a) - parseInt(b))
+  const steps = Math.min(apart, 12 - apart)
+  return steps === 0 || (steps === 1 && a.slice(-1) === b.slice(-1))
+}

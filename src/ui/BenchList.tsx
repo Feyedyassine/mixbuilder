@@ -2,8 +2,9 @@ import type { TrackFeatures } from '@/analysis/feature-schema'
 import { TrackCore, type Correction } from '@/ui/builder-parts'
 import { ui } from '@/ui/styles'
 
-// Everything that isn't in the set, always visible under it: tracks the DJ took out and
-// tracks added after the build. Nothing here is used until it's added.
+// Everything that isn't in the set, always visible under it: tracks the plan didn't need,
+// tracks added after the build and tracks the DJ took out. Rebuild may pick any of them
+// except the last.
 
 export interface BenchRow {
   id: string
@@ -13,7 +14,7 @@ export interface BenchRow {
   features?: TrackFeatures
   /** Shown instead of Add while the track can't be used. */
   status?: string
-  isNew: boolean
+  kind: 'new' | 'out' | 'spare'
 }
 
 export default function BenchList({
@@ -38,7 +39,10 @@ export default function BenchList({
               {rows.length}
             </span>
           </h2>
-          <p className="text-xs text-neutral-500">Add puts a track where it fits best.</p>
+          <p className="text-xs text-neutral-500">
+            Add puts a track where it fits best. Rebuild can use these too, except the ones marked
+            “Left out”.
+          </p>
         </div>
         {ready.length > 1 && (
           <button className={ui.ghost} onClick={() => onAdd(ready)}>
@@ -57,9 +61,12 @@ export default function BenchList({
               title={r.title}
               artist={r.artist}
               features={r.features}
-              badge={r.isNew ? 'New' : undefined}
+              badge={r.kind === 'new' ? 'New' : undefined}
               onCorrect={(c) => onCorrect(r.id, c)}
             />
+            {r.kind === 'out' && (
+              <span className="shrink-0 text-xs text-neutral-500">Left out</span>
+            )}
             {r.features ? (
               <button
                 className={ui.ghost}

@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type PointerEvent } from 'react'
 
 /** Movement before a press counts as a drag, so clicks on a row stay clicks. */
 const THRESHOLD_PX = 4
-/** Distance from the viewport edge where the page starts to scroll. */
+/** Distance from the edge (or the bar at the bottom) where the page starts to scroll. */
 const EDGE_PX = 90
 
 export function useDragReorder(
@@ -31,6 +31,8 @@ export function useDragReorder(
     if (e.button !== 0 || stop.current) return
     const from = order.indexOf(id)
     const { pointerId, clientX: startX, clientY: startY } = e
+    const bar = getComputedStyle(document.documentElement).getPropertyValue('--builder-bar')
+    const bottom = window.innerHeight - (parseFloat(bar) || 0)
     let x = startX
     let y = startY
     let to = from
@@ -51,7 +53,7 @@ export function useDragReorder(
     }
     const tick = () => {
       const overTop = EDGE_PX - y
-      const overBottom = y - (window.innerHeight - EDGE_PX)
+      const overBottom = y - (bottom - EDGE_PX)
       if (overTop > 0) window.scrollBy(0, -overTop * 0.25)
       else if (overBottom > 0) window.scrollBy(0, overBottom * 0.25)
       locate()

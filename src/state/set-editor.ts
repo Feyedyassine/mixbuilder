@@ -1,5 +1,5 @@
 import { useCallback, useReducer } from 'react'
-import type { ArcName } from '@/sequencing/arc'
+import { DEFAULT_PLAN, type SetPlan } from '@/sequencing/plan'
 
 // The editable state of a set, as plain ids: what's in it and in which order, what
 // the DJ pinned in place and what sits on the bench. Features and display info live
@@ -11,21 +11,21 @@ import type { ArcName } from '@/sequencing/arc'
 export interface SetEdit {
   /** Null until the first build (the library view). */
   order: string[] | null
-  /** The energy arc `order` was built for. */
-  arc: ArcName
+  /** The curves, keys and length `order` was built for. */
+  plan: SetPlan
   /** Tracks that keep their place when the set is rebuilt. */
   pinned: string[]
-  /** Tracks the DJ took out, or left out before the first build. */
+  /** Tracks the DJ took out, or left out before the first build. Rebuild won't use them. */
   benched: string[]
 }
 
-export const EMPTY_EDIT: SetEdit = { order: null, arc: 'journey', pinned: [], benched: [] }
+export const EMPTY_EDIT: SetEdit = { order: null, plan: DEFAULT_PLAN, pinned: [], benched: [] }
 
 const without = (list: string[], id: string) => list.filter((x) => x !== id)
 
 /** A fresh build or a rebuild. */
-export function applyBuild(s: SetEdit, order: string[], arc: ArcName): SetEdit {
-  return { ...s, order, arc, pinned: s.pinned.filter((id) => order.includes(id)) }
+export function applyBuild(s: SetEdit, order: string[], plan: SetPlan): SetEdit {
+  return { ...s, order, plan, pinned: s.pinned.filter((id) => order.includes(id)) }
 }
 
 /** Move a track to where `targetId` is now. Pinning is a separate choice: pins don't change. */
@@ -85,12 +85,26 @@ export function addPlaced(s: SetEdit, placed: string[]): SetEdit {
 
 /** Back to the library with everything available, to build from scratch. */
 export function startOver(s: SetEdit): SetEdit {
-  return { ...EMPTY_EDIT, arc: s.arc }
+  return { ...EMPTY_EDIT, plan: s.plan }
 }
 
-/** Positions a rebuild must hold. */
-export function pinnedSlots(order: string[], pinned: string[]): Map<string, number> {
-  return new Map(order.flatMap((id, i) => (pinned.includes(id) ? [[id, i] as const] : [])))
+/**
+ * Where a rebuild to `count` tracks must hold the pinned ones: at their current position,
+ * except that the closing track stays last and a shorter set moves the rest up.
+ */
+export function pinnedSlots(order: string[], pinned: string[], count: number): Map<string, number> {
+  const slots = new Map<string, number>()
+  const taken = new Set<number>()
+  for (let i = order.length - 1; i >= 0; i--) {
+    const id = order[i]!
+    if (!pinned.includes(id)) continue
+    let slot = i > 0 && i === order.length - 1 ? count - 1 : Math.min(i, count - 1)
+    while (taken.has(slot)) slot--
+    if (slot < 0) break
+    taken.add(slot)
+    slots.set(id, slot)
+  }
+  return slots
 }
 
 // ── undo history ─────────────────────────────────────────────────────────────

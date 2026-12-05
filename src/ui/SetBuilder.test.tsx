@@ -190,13 +190,15 @@ describe('editing a set', () => {
     expect(aside()).toBeNull()
   })
 
-  it('never pulls new files into the set until you add them', () => {
+  it('leaves the set alone when files are added, until you add them or rebuild', () => {
     const before = setOrder()
     addFiles(['Foxtrot'])
-    moveTo(before[0]!, 2)
-    click(/Rebuild/)
-    expect(setOrder()).toHaveLength(5)
+    expect(setOrder()).toEqual(before)
     expect(asideOrder()).toEqual(['Foxtrot'])
+    expect(within(aside()!).getByText('New')).toBeInTheDocument()
+    click(/Rebuild/)
+    expect(setOrder()).toHaveLength(6)
+    expect(aside()).toBeNull()
   })
 
   it('adds everything waiting in one step, and undoes it in one', () => {
@@ -246,6 +248,95 @@ describe('editing a set', () => {
     click(/Build set/)
     expect([...setOrder()].sort()).toEqual(['Alpha', 'Charlie', 'Delta', 'Echo'])
     expect(asideOrder()).toEqual(['Bravo'])
+  })
+})
+
+describe('shaping the set', () => {
+  const shape = () => screen.getByRole('button', { name: /^Shape the set/ })
+  const isOpen = () => shape().getAttribute('aria-expanded') === 'true'
+  const isDue = () => screen.getByRole('button', { name: 'Rebuild' }).className.includes('ring-2')
+  const openPanel = () => fireEvent.click(shape())
+
+  it('closes the controls once the set is built, and opens them to start over', () => {
+    expect(isOpen()).toBe(false)
+    click('Start over')
+    expect(isOpen()).toBe(true)
+    click('Build set')
+    expect(isOpen()).toBe(false)
+  })
+
+  it('changes nothing until Rebuild, and undo brings the old shape back', () => {
+    const before = setOrder()
+    openPanel()
+    click('Warm-up')
+    expect(setOrder()).toEqual(before)
+    expect(isDue()).toBe(true)
+    click('Rebuild')
+    expect(isDue()).toBe(false)
+    expect(shape()).toHaveAccessibleName('Shape the set: Warm-up, All tracks')
+    click(/^Undo$/, 0)
+    expect(setOrder()).toEqual(before)
+    expect(shape()).toHaveAccessibleName('Shape the set: Journey, All tracks')
+  })
+
+  it('draws a curve with the keyboard, and can drop it again', () => {
+    openPanel()
+    fireEvent.keyDown(screen.getByRole('slider', { name: 'Energy, point 1 of 5' }), {
+      key: 'ArrowUp',
+    })
+    expect(shape()).toHaveAccessibleName(/Your curve/)
+    expect(isDue()).toBe(true)
+    click('Cancel changes')
+    expect(shape()).toHaveAccessibleName(/Journey/)
+    expect(isDue()).toBe(false)
+  })
+
+  it('keeps a curve you are drawing when you undo something else', () => {
+    moveTo(setOrder()[4]!, 1)
+    openPanel()
+    click('Warm-up')
+    click(/^Undo$/, 0)
+    expect(isDue()).toBe(true)
+  })
+
+  it('follows the tracks’ own tempo until a point is moved', () => {
+    openPanel()
+    fireEvent.click(screen.getByRole('tab', { name: 'BPM' }))
+    expect(screen.getByText(/Auto: drag to take over/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Auto' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.keyDown(screen.getByRole('slider', { name: 'BPM, point 5 of 5' }), { key: 'ArrowUp' })
+    expect(screen.getByRole('button', { name: 'Auto' })).toHaveAttribute('aria-pressed', 'false')
+    expect(isDue()).toBe(true)
+  })
+
+  it('picks tracks for a length and keeps the rest at hand', () => {
+    openPanel()
+    // Five 5-minute tracks: the suggestion is what fits, one step down leaves some out.
+    fireEvent.click(screen.getByRole('button', { name: '15 minutes shorter' }))
+    click('Rebuild')
+    const short = setOrder()
+    expect(short.length).toBeLessThan(5)
+    expect([...short, ...asideOrder()].sort()).toEqual(NAMES)
+    expect(within(aside()!).queryByText('Left out')).toBeNull()
+
+    // A track taken out by hand stays out, the others may come back.
+    takeOut(short[0]!)
+    openPanel()
+    click('All tracks')
+    click('Rebuild')
+    expect(setOrder()).toHaveLength(4)
+    expect(asideOrder()).toEqual([short[0]])
+    expect(within(aside()!).getByText('Left out')).toBeInTheDocument()
+  })
+
+  it('keeps the pinned closing track last when the set gets shorter', () => {
+    const closing = setOrder()[4]!
+    click(`Pin ${closing} here`)
+    openPanel()
+    fireEvent.click(screen.getByRole('button', { name: '15 minutes shorter' }))
+    click('Rebuild')
+    expect(setOrder().length).toBeLessThan(5)
+    expect(setOrder().at(-1)).toBe(closing)
   })
 })
 
@@ -304,6 +395,29 @@ describe('saving and reopening', () => {
     addFiles([before[2]!])
     expect(setOrder()).toEqual(order)
     expect(screen.queryByText(/1 of 5 tracks/)).toBeNull()
+  })
+
+  it('remembers the shape, the length and the tracks that weren’t needed', async () => {
+    click(/^Shape the set/)
+    click('Warm-up')
+    fireEvent.click(screen.getByRole('switch', { name: 'Match keys' }))
+    fireEvent.click(screen.getByRole('button', { name: '15 minutes shorter' }))
+    click('Rebuild')
+    const short = setOrder()
+    await save()
+
+    cleanup()
+    renderBuilder()
+    await openSaved('My set')
+    await waitFor(() => expect(setOrder()).toEqual(short))
+    click(/^Shape the set: Warm-up, 15 min/)
+    expect(screen.getByRole('switch', { name: 'Match keys' })).toHaveAttribute(
+      'aria-checked',
+      'false',
+    )
+    click('All tracks')
+    click('Rebuild')
+    expect(setOrder()).toHaveLength(5)
   })
 
   it('asks before replacing unsaved work', async () => {

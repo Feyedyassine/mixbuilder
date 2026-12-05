@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { keyOfCamelot, parseKeyInput, toCamelot } from '@/analysis/camelot'
+import { inKey, keyOfCamelot, parseKeyInput, toCamelot } from '@/analysis/camelot'
 
 describe('toCamelot', () => {
   // Canonical Camelot wheel: all 24 keys.
@@ -87,4 +87,15 @@ describe('parseKeyInput', () => {
   it.each(['', 'H', '13A', '0B', 'fast', '8C'])('rejects %j', (input) =>
     expect(parseKeyInput(input)).toBeNull(),
   )
+})
+
+describe('inKey', () => {
+  it('accepts the same key, its neighbours and its relative', () => {
+    for (const key of ['8A', '7A', '9A', '8B']) expect(inKey('8A', key)).toBe(true)
+    expect(inKey('12A', '1A')).toBe(true)
+  })
+
+  it('rejects everything else, unknown keys included', () => {
+    for (const key of ['9B', '10A', '2A', '']) expect(inKey('8A', key)).toBe(false)
+  })
 })

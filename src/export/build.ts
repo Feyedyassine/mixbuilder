@@ -1,5 +1,6 @@
 import type { SequencedSet } from '@/sequencing/sequencer'
 import { ARC_LABELS } from '@/sequencing/arc'
+import type { SetPlan } from '@/sequencing/plan'
 import { formatMusicalKey } from './format'
 import type { SetExport } from './types'
 
@@ -16,6 +17,7 @@ export function buildSetExport(
   set: SequencedSet,
   displayById: Map<string, TrackDisplay>,
   name: string,
+  plan: SetPlan,
 ): SetExport {
   const tracks = set.order.map((t) => {
     const d = displayById.get(t.id)
@@ -43,7 +45,7 @@ export function buildSetExport(
 
   return {
     name,
-    arcLabel: ARC_LABELS[set.arc],
+    arcLabel: plan.arc === 'custom' ? 'Custom' : ARC_LABELS[plan.arc],
     flowPct: Math.round(set.totalScore * 100),
     tracks,
     transitions,

@@ -1,37 +1,18 @@
 import type { TrackFeatures } from '@/analysis/feature-schema'
 import { trackEnergy } from '@/analysis/track-energy'
+import { curveAt } from './arc'
+import { DEFAULT_PLAN, type SetPlan } from './plan'
 import { introSection, outroSection, scoreTransition, type TransitionScore } from './scoring'
-import { DEFAULT_WEIGHTS, type ScoringWeights } from './weights'
-import { ARC_PRESETS, type ArcName, type ArcPreset } from './arc'
+import { DEFAULT_WEIGHTS } from './weights'
+
+// Picks and orders tracks for a plan: smooth mixes that follow the DJ's energy and BPM
+// curves, in key if they ask for it, for as long as they want to play. Deterministic: the
+// same tracks and plan always give the same set, so what the curve editor shows is
+// exactly what Rebuild does.
 
 export interface AnalyzedTrack {
   id: string
   features: TrackFeatures
-}
-
-export interface ObjectiveWeights {
-  /** Reward for smooth adjacent transitions. */
-  transition: number
-  /** Reward for matching the target energy/tempo arc. */
-  arc: number
-  /** Penalty for monotony (key streaks, texture sameness). */
-  monotony: number
-}
-
-export const DEFAULT_OBJECTIVE_WEIGHTS: ObjectiveWeights = {
-  transition: 1,
-  arc: 0.5,
-  monotony: 0.5,
-}
-
-export interface OptimizeOptions {
-  arc?: ArcName
-  /** Hold tracks at exact positions (id → 0-based slot); the rest is ordered around them. */
-  slots?: ReadonlyMap<string, number>
-  weights?: ScoringWeights
-  objectiveWeights?: ObjectiveWeights
-  seed?: number
-  iterations?: number
 }
 
 export interface MixPoint {
@@ -54,12 +35,23 @@ export interface SequencedSet {
   transitions: TransitionInfo[]
   /** Mean transition score across the set, 0–1 (user-facing). */
   totalScore: number
-  /** Full optimizer objective (transition + arc − monotony); for comparison/telemetry. */
-  objectiveScore: number
-  arc: ArcName
-  /** Each track's energy on the arc's scale (see `relativeEnergy`), in set order. */
+  /** Each track's energy, calmest (0) to most intense (1), in set order. */
   energies: number[]
 }
+
+// ── what a good set is ────────────────────────────────────────────────────────
+// Each track earns points for its mix into the next one (0–1) and loses them for straying
+// from the curves, for repeating itself and for missing the length.
+
+/** Lost for a track at the opposite end of the curve. */
+const CURVE_WEIGHT = 1.5
+const MONOTONY_WEIGHT = 0.5
+/** Lost per minute over or under the requested length, beyond the first. */
+const LENGTH_WEIGHT = 0.35
+/** With "Match keys" on, how much more harmony counts than in the flow score. */
+const KEY_EMPHASIS = 4
+/** BPM distances are judged against the range of the tracks, within these limits. */
+const BPM_SPAN = { min: 6, max: 24 }
 
 // ── seeded RNG (mulberry32) — deterministic given a seed ──────────────────────
 function mulberry32(seed: number): () => number {
@@ -77,10 +69,11 @@ const MIN_ENERGY_SPAN = 3
 
 /**
  * Where each track sits between the calmest (0) and the most intense (1) of these
- * tracks. Arcs are drawn on this scale: what's "high" depends on the music at hand. The
+ * tracks. Curves are drawn on this scale: what's "high" depends on the music at hand. The
  * ends are the 5th and 95th percentiles, so one odd track doesn't squash the rest.
  */
 export function relativeEnergy(tracks: TrackFeatures[]): number[] {
+  if (tracks.length === 0) return []
   const values = tracks.map(trackEnergy)
   const sorted = [...values].sort((a, b) => a - b)
   const quantile = (q: number) => {
@@ -93,187 +86,254 @@ export function relativeEnergy(tracks: TrackFeatures[]): number[] {
   return values.map((v) => Math.min(1, Math.max(0, 0.5 + (v - (low + high) / 2) / span)))
 }
 
-interface Context {
-  tracks: AnalyzedTrack[]
-  n: number
-  scoreMatrix: number[][]
-  energy: number[]
-  bpmNorm: number[]
-  camelot: string[]
-  texture: { brightness: number; density: number; percussiveness: number }[]
-  arc: ArcPreset
-  ow: ObjectiveWeights
+/** Seconds the next track plays over this one: its outro, up to a minute. */
+const overlapSec = (f: TrackFeatures) => {
+  const outro = outroSection(f)
+  return Math.min(60, Math.max(0, f.durationSec - outro.startSec))
 }
 
-function trackTexture(f: TrackFeatures) {
-  const a = outroSection(f).profile
-  const b = introSection(f).profile
-  return {
-    brightness: (a.brightness + b.brightness) / 2,
-    density: (a.density + b.density) / 2,
-    percussiveness: (a.percussiveness + b.percussiveness) / 2,
-  }
-}
-
-function buildContext(
-  tracks: AnalyzedTrack[],
-  arc: ArcPreset,
-  weights: ScoringWeights,
-  ow: ObjectiveWeights,
-): Context {
-  const n = tracks.length
-  const scoreMatrix: number[][] = Array.from({ length: n }, () => new Array<number>(n).fill(0))
-  for (let i = 0; i < n; i++) {
-    for (let j = 0; j < n; j++) {
-      if (i === j) continue
-      scoreMatrix[i]![j] = scoreTransition(tracks[i]!.features, tracks[j]!.features, weights).total
-    }
-  }
-
-  const bpms = tracks.map((t) => t.features.tempo.bpm)
-  const bpmMin = Math.min(...bpms)
-  const bpmMax = Math.max(...bpms)
-  const span = bpmMax - bpmMin || 1
-
-  return {
-    tracks,
-    n,
-    scoreMatrix,
-    energy: relativeEnergy(tracks.map((t) => t.features)),
-    bpmNorm: bpms.map((b) => (b - bpmMin) / span),
-    camelot: tracks.map((t) => t.features.key.camelot),
-    texture: tracks.map((t) => trackTexture(t.features)),
-    arc,
-    ow,
-  }
-}
-
-function meanTransition(order: number[], ctx: Context): number {
-  if (order.length < 2) return 0
-  let sum = 0
-  for (let i = 0; i < order.length - 1; i++) sum += ctx.scoreMatrix[order[i]!]![order[i + 1]!]!
-  return sum / (order.length - 1)
-}
-
-function arcFit(order: number[], ctx: Context): number {
-  const last = order.length - 1
-  if (last <= 0) return 1
-  let sum = 0
-  for (let p = 0; p <= last; p++) {
-    const target = ctx.arc(p / last)
-    const idx = order[p]!
-    const eDiff = Math.abs(ctx.energy[idx]! - target.energy)
-    const tDiff = Math.abs(ctx.bpmNorm[idx]! - target.tempo)
-    sum += 1 - (eDiff + tDiff) / 2
-  }
-  return sum / order.length
-}
-
-function monotonyPenalty(order: number[], ctx: Context): number {
-  let keyPenalty = 0
-  let run = 1
-  for (let i = 1; i < order.length; i++) {
-    const same =
-      ctx.camelot[order[i]!] !== '' && ctx.camelot[order[i]!] === ctx.camelot[order[i - 1]!]
-    if (same) {
-      run++
-      if (run >= 3) keyPenalty += 1
-    } else {
-      run = 1
-    }
-  }
-
-  let texturePenalty = 0
-  for (let i = 1; i < order.length; i++) {
-    const a = ctx.texture[order[i - 1]!]!
-    const b = ctx.texture[order[i]!]!
-    const dist =
-      Math.abs(a.brightness - b.brightness) +
-      Math.abs(a.density - b.density) +
-      Math.abs(a.percussiveness - b.percussiveness)
-    if (dist < 0.15) texturePenalty += 0.15 - dist
-  }
-
-  return (keyPenalty + texturePenalty) / Math.max(1, order.length)
-}
-
-function objective(order: number[], ctx: Context): number {
-  return (
-    ctx.ow.transition * meanTransition(order, ctx) +
-    ctx.ow.arc * arcFit(order, ctx) -
-    ctx.ow.monotony * monotonyPenalty(order, ctx)
+/** How long a set plays, with each track mixed into the next. */
+export function setMinutes(tracks: TrackFeatures[]): number {
+  const sec = tracks.reduce(
+    (sum, f, i) => sum + f.durationSec - (i < tracks.length - 1 ? overlapSec(f) : 0),
+    0,
   )
+  return sec / 60
 }
 
-/** Greedy nearest-neighbour ordering — the baseline the optimizer must beat. */
-function greedy(ctx: Context, fixedAt: ReadonlyMap<number, number>): number[] {
-  const held = new Set(fixedAt.values())
-  const free = new Set<number>()
-  for (let i = 0; i < ctx.n; i++) if (!held.has(i)) free.add(i)
+// Scoring a pair is the slow part and the same pairs come up on every rebuild, so they're
+// kept as long as the tracks' analysis is (a corrected key or BPM is a new analysis).
+interface Pair {
+  key: number | null
+  rest: number
+  restWeight: number
+}
+const pairs = new WeakMap<TrackFeatures, WeakMap<TrackFeatures, Pair>>()
 
-  const order: number[] = []
-  for (let slot = 0; slot < ctx.n; slot++) {
-    const fixed = fixedAt.get(slot)
-    if (fixed !== undefined) {
-      order.push(fixed)
+function pairOf(from: TrackFeatures, to: TrackFeatures): Pair {
+  let known = pairs.get(from)
+  if (!known) pairs.set(from, (known = new WeakMap()))
+  let pair = known.get(to)
+  if (!pair) {
+    pair = { key: null, rest: 0, restWeight: 0 }
+    for (const term of scoreTransition(from, to).terms) {
+      if (!term.available) continue
+      if (term.term === 'key') pair.key = term.score
+      else {
+        pair.rest += term.score * term.weight
+        pair.restWeight += term.weight
+      }
+    }
+    known.set(to, pair)
+  }
+  return pair
+}
+
+/** Tracks to choose from, ready to be arranged for one plan after another. */
+export interface Pool {
+  ids: string[]
+  minutes: number[]
+  energy: number[]
+  bpm: number[]
+  bpmSpan: number
+  /** How well track `i` mixes into track `j`, at `i * n + j`. */
+  mixes: (matchKeys: boolean) => Float64Array
+  /** Whether `b` directly after `a` sounds like more of the same, 0 (no) and up. */
+  sameness: (a: number, b: number) => number
+  sameKey: (a: number, b: number) => boolean
+}
+
+export function preparePool(
+  tracks: AnalyzedTrack[],
+  /** Energy per track on a wider scale than these tracks, e.g. the whole library's. */
+  energies?: ReadonlyMap<string, number>,
+): Pool {
+  const n = tracks.length
+  const features = tracks.map((t) => t.features)
+  const relative = energies ? [] : relativeEnergy(features)
+  const bpm = features.map((f) => f.tempo.bpm)
+  const range = n > 0 ? Math.max(...bpm) - Math.min(...bpm) : 0
+  const textures = features.map((f) => {
+    const [a, b] = [outroSection(f).profile, introSection(f).profile]
+    return (['brightness', 'density', 'percussiveness'] as const).map((k) => (a[k] + b[k]) / 2)
+  })
+  const matrices = new Map<boolean, Float64Array>()
+  return {
+    ids: tracks.map((t) => t.id),
+    minutes: features.map((f) => (f.durationSec - overlapSec(f)) / 60),
+    energy: tracks.map((t, i) => energies?.get(t.id) ?? relative[i] ?? 0.5),
+    bpm,
+    bpmSpan: Math.min(BPM_SPAN.max, Math.max(BPM_SPAN.min, range)),
+    mixes: (matchKeys) => {
+      let m = matrices.get(matchKeys)
+      if (!m) {
+        m = new Float64Array(n * n)
+        const keyWeight = matchKeys ? DEFAULT_WEIGHTS.key * KEY_EMPHASIS : 0
+        for (let i = 0; i < n; i++) {
+          for (let j = 0; j < n; j++) {
+            if (i === j) continue
+            const { key, rest, restWeight } = pairOf(features[i]!, features[j]!)
+            const w = key === null ? 0 : keyWeight
+            const total = restWeight + w
+            m[i * n + j] = total > 0 ? (rest + (key ?? 0) * w) / total : 0
+          }
+        }
+        matrices.set(matchKeys, m)
+      }
+      return m
+    },
+    sameness: (a, b) => {
+      const distance = textures[a]!.reduce((sum, v, k) => sum + Math.abs(v - textures[b]![k]!), 0)
+      return Math.max(0, 0.15 - distance)
+    },
+    sameKey: (a, b) => {
+      const key = features[a]!.key.camelot
+      return key !== '' && key === features[b]!.key.camelot
+    },
+  }
+}
+
+/** Points for a track at position `p` of `count`, given its neighbours in `order`. */
+function scorer(pool: Pool, plan: SetPlan, count: number) {
+  const n = pool.ids.length
+  const mixes = pool.mixes(plan.matchKeys)
+  const at = (curve: (x: number) => number) =>
+    Array.from({ length: count }, (_, i) => curve(count > 1 ? i / (count - 1) : 0.5))
+  const energy = at(curveAt(plan.energy))
+  const bpm = plan.bpm && at(curveAt(plan.bpm))
+  return (order: ArrayLike<number>, p: number): number => {
+    const t = order[p]!
+    let points = -CURVE_WEIGHT * Math.abs(pool.energy[t]! - energy[p]!)
+    if (bpm) {
+      points -= CURVE_WEIGHT * Math.min(1, Math.abs(pool.bpm[t]! - bpm[p]!) / pool.bpmSpan)
+    }
+    if (p < count - 1) points += mixes[t * n + order[p + 1]!]!
+    if (p > 0) {
+      const before = order[p - 1]!
+      points -= MONOTONY_WEIGHT * pool.sameness(before, t)
+      // Two in the same key is a good mix; a third in a row is a rut.
+      if (p > 1 && pool.sameKey(before, t) && pool.sameKey(order[p - 2]!, before)) {
+        points -= MONOTONY_WEIGHT
+      }
+    }
+    return points
+  }
+}
+
+/** How many of the pool's tracks fit the plan's length (always at least two). */
+export function trackCount(pool: Pool, plan: SetPlan): number {
+  const n = pool.ids.length
+  if (plan.minutes === null || n <= 2) return n
+  const average = pool.minutes.reduce((a, b) => a + b, 0) / n
+  return Math.min(n, Math.max(2, Math.round(plan.minutes / average)))
+}
+
+export interface ArrangeOptions {
+  plan?: SetPlan
+  /** Number of tracks; by default what fits the plan's length. */
+  count?: number
+  /** Hold tracks at exact positions (id → 0-based slot); the rest is chosen around them. */
+  slots?: ReadonlyMap<string, number>
+  seed?: number
+  iterations?: number
+}
+
+/** Choose and order tracks for a plan. Returns their ids in playing order. */
+export function arrange(pool: Pool, options: ArrangeOptions = {}): string[] {
+  const { plan = DEFAULT_PLAN, count = trackCount(pool, plan), slots, seed = 1 } = options
+  const n = pool.ids.length
+  if (n < 2) return [...pool.ids]
+  const iterations = options.iterations ?? Math.min(40000, Math.max(6000, n * 500))
+
+  // The first `count` entries are the set, the rest waits outside.
+  const order = startingOrder(pool, plan, count)
+  const held = new Set<number>()
+  for (const [id, slot] of slots ?? []) {
+    const from = order.indexOf(pool.ids.indexOf(id))
+    if (from === -1 || slot < 0 || slot >= count || held.has(slot) || held.has(from)) continue
+    ;[order[from], order[slot]] = [order[slot]!, order[from]!]
+    held.add(slot)
+  }
+  const free: number[] = []
+  for (let p = 0; p < n; p++) if (!held.has(p)) free.push(p)
+  const inSet = free.filter((p) => p < count).length
+  if (inSet === 0 || free.length < 2) return order.slice(0, count).map((i) => pool.ids[i]!)
+
+  const points = scorer(pool, plan, count)
+  const missed = (minutes: number) =>
+    plan.minutes === null || count === n
+      ? 0
+      : LENGTH_WEIGHT * Math.max(0, Math.abs(minutes - plan.minutes) - 1)
+  let minutes = 0
+  for (let p = 0; p < count; p++) minutes += pool.minutes[order[p]!]!
+
+  // A swap only changes the points of the tracks around the two positions.
+  const around = (a: number, b: number) => {
+    let sum = 0
+    for (let p = Math.max(0, a - 1); p <= a + 2 && p < count; p++) sum += points(order, p)
+    for (let p = Math.max(0, b - 1); p <= b + 2 && p < count; p++) {
+      if (p < a - 1 || p > a + 2) sum += points(order, p)
+    }
+    return sum
+  }
+
+  const random = mulberry32(seed)
+  let score = 0
+  let best = 0
+  let bestOrder = order.slice()
+  let temperature = 0.6
+  const cooling = Math.pow(0.005 / temperature, 1 / Math.max(1, iterations))
+  for (let k = 0; k < iterations; k++, temperature *= cooling) {
+    const a = free[Math.floor(random() * inSet)]!
+    const b = free[Math.floor(random() * free.length)]!
+    if (a === b) continue
+    const swap = () => {
+      const t = order[a]!
+      order[a] = order[b]!
+      order[b] = t
+    }
+    const before = around(a, b) - missed(minutes)
+    const change = b < count ? 0 : pool.minutes[order[b]!]! - pool.minutes[order[a]!]!
+    swap()
+    const gain = around(a, b) - missed(minutes + change) - before
+    if (gain < 0 && random() >= Math.exp(gain / temperature)) {
+      swap()
       continue
     }
-    const prev = order[slot - 1]
-    let best = -1
-    let bestScore = -Infinity
-    for (const j of free) {
-      const s = prev === undefined ? 0 : ctx.scoreMatrix[prev]![j]!
-      if (s > bestScore) {
-        bestScore = s
-        best = j
-      }
+    minutes += change
+    score += gain
+    if (score > best + 1e-9) {
+      best = score
+      bestOrder = order.slice()
     }
-    free.delete(best)
-    order.push(best)
   }
-  return order
+  return bestOrder.slice(0, count).map((i) => pool.ids[i]!)
 }
 
-function anneal(
-  ctx: Context,
-  seedOrder: number[],
-  seed: number,
-  iterations: number,
-  fixed: Set<number>,
-): number[] {
-  const rng = mulberry32(seed)
-
-  const movable: number[] = []
-  for (let p = 0; p < ctx.n; p++) if (!fixed.has(p)) movable.push(p)
-
-  const order = seedOrder.slice()
-  let current = objective(order, ctx)
-  let best = order.slice()
-  let bestObj = current
-
-  if (movable.length < 2) return best
-
-  let T = 0.15
-  const cooling = Math.pow(0.001 / T, 1 / iterations)
-  for (let k = 0; k < iterations; k++) {
-    const pa = movable[Math.floor(rng() * movable.length)]!
-    let pb = movable[Math.floor(rng() * movable.length)]!
-    if (pa === pb) pb = movable[(movable.indexOf(pa) + 1) % movable.length]!
-    ;[order[pa], order[pb]] = [order[pb]!, order[pa]!]
-    const next = objective(order, ctx)
-    const delta = next - current
-    if (delta >= 0 || rng() < Math.exp(delta / T)) {
-      current = next
-      if (next > bestObj) {
-        bestObj = next
-        best = order.slice()
+/** Follows the energy curve and nothing else: a start the search improves from. */
+function startingOrder(pool: Pool, plan: SetPlan, count: number): number[] {
+  const curve = curveAt(plan.energy)
+  const left = new Set(pool.ids.keys())
+  const order: number[] = []
+  for (let p = 0; p < count; p++) {
+    const want = curve(count > 1 ? p / (count - 1) : 0.5)
+    let next = -1
+    for (const i of left) {
+      if (next === -1 || Math.abs(pool.energy[i]! - want) < Math.abs(pool.energy[next]! - want)) {
+        next = i
       }
-    } else {
-      ;[order[pa], order[pb]] = [order[pb]!, order[pa]!] // revert
     }
-    T *= cooling
+    left.delete(next)
+    order.push(next)
   }
-  return best
+  return [...order, ...left]
+}
+
+/** Points of a whole order under a plan, for comparing orders of the same length. */
+export function planScore(pool: Pool, ids: string[], plan: SetPlan = DEFAULT_PLAN): number {
+  const order = ids.map((id) => pool.ids.indexOf(id))
+  const points = scorer(pool, plan, order.length)
+  return order.reduce((sum, _, p) => sum + points(order, p), 0)
 }
 
 function warningsFor(score: TransitionScore): string[] {
@@ -291,111 +351,42 @@ function warningsFor(score: TransitionScore): string[] {
   return out
 }
 
-function assemble(
-  order: number[],
-  ctx: Context,
-  weights: ScoringWeights,
-  arcName: ArcName,
+/**
+ * Everything to show about tracks in a given order: the mixes between them, how well they
+ * flow and each track's energy.
+ */
+export function sequenceInOrder(
+  order: AnalyzedTrack[],
+  energies?: ReadonlyMap<string, number>,
 ): SequencedSet {
-  const tracks = order.map((i) => ctx.tracks[i]!)
-  const transitions: TransitionInfo[] = []
-  for (let i = 0; i < tracks.length - 1; i++) {
-    const from = tracks[i]!
-    const to = tracks[i + 1]!
-    const score = scoreTransition(from.features, to.features, weights)
-    const fo = outroSection(from.features)
-    const ti = introSection(to.features)
-    transitions.push({
+  const relative = energies ? [] : relativeEnergy(order.map((t) => t.features))
+  const transitions = order.slice(1).map((to, i): TransitionInfo => {
+    const from = order[i]!
+    const score = scoreTransition(from.features, to.features)
+    const outro = outroSection(from.features)
+    const intro = introSection(to.features)
+    return {
       fromId: from.id,
       toId: to.id,
       score,
       mixPoint: {
-        fromStartSec: fo.startSec,
-        fromEndSec: fo.endSec,
-        toStartSec: ti.startSec,
-        toEndSec: ti.endSec,
+        fromStartSec: outro.startSec,
+        fromEndSec: outro.endSec,
+        toStartSec: intro.startSec,
+        toEndSec: intro.endSec,
       },
       warnings: warningsFor(score),
-    })
-  }
-  const totalScore =
-    transitions.length > 0
-      ? transitions.reduce((s, t) => s + t.score.total, 0) / transitions.length
-      : 0
-  return {
-    order: tracks,
-    transitions,
-    totalScore,
-    objectiveScore: objective(order, ctx),
-    arc: arcName,
-    energies: order.map((i) => ctx.energy[i]!),
-  }
-}
-
-/**
- * Order a set of analyzed tracks to maximize transition quality and arc fit while
- * penalizing monotony. Honors held slots. Deterministic given a seed.
- */
-export function optimizeSet(tracks: AnalyzedTrack[], options: OptimizeOptions = {}): SequencedSet {
-  const arcName = options.arc ?? 'journey'
-  const weights = options.weights ?? DEFAULT_WEIGHTS
-  const ow = options.objectiveWeights ?? DEFAULT_OBJECTIVE_WEIGHTS
-  const seed = options.seed ?? 1
-  const iterations = options.iterations ?? Math.min(20000, Math.max(2000, tracks.length * 400))
-
-  if (tracks.length <= 1) {
-    return assemble(
-      tracks.map((_, i) => i),
-      buildContext(tracks, ARC_PRESETS[arcName], weights, ow),
-      weights,
-      arcName,
-    )
-  }
-
-  const ctx = buildContext(tracks, ARC_PRESETS[arcName], weights, ow)
-  const idOf = new Map(tracks.map((t, i) => [t.id, i]))
-  const fixedAt = new Map<number, number>() // slot → track index
-  const held = new Set<number>()
-  for (const [id, slot] of options.slots ?? []) {
-    const idx = idOf.get(id)
-    if (idx === undefined || held.has(idx)) continue
-    if (slot < 0 || slot >= tracks.length || fixedAt.has(slot)) continue
-    fixedAt.set(slot, idx)
-    held.add(idx)
-  }
-
-  const seedOrder = greedy(ctx, fixedAt)
-  const best = anneal(ctx, seedOrder, seed, iterations, new Set(fixedAt.keys()))
-  return assemble(best, ctx, weights, arcName)
-}
-
-/**
- * Reconstruct a SequencedSet from tracks already in the desired order — no
- * optimization. Used to reopen a saved set, where the stored order is authoritative.
- */
-export function sequenceInOrder(
-  tracks: AnalyzedTrack[],
-  options: { arc?: ArcName; weights?: ScoringWeights } = {},
-): SequencedSet {
-  const arcName = options.arc ?? 'journey'
-  const weights = options.weights ?? DEFAULT_WEIGHTS
-  if (tracks.length === 0) {
-    return {
-      order: [],
-      transitions: [],
-      totalScore: 0,
-      objectiveScore: 0,
-      arc: arcName,
-      energies: [],
     }
+  })
+  return {
+    order,
+    transitions,
+    totalScore:
+      transitions.length > 0
+        ? transitions.reduce((sum, t) => sum + t.score.total, 0) / transitions.length
+        : 0,
+    energies: order.map((t, i) => energies?.get(t.id) ?? relative[i] ?? 0.5),
   }
-  const ctx = buildContext(tracks, ARC_PRESETS[arcName], weights, DEFAULT_OBJECTIVE_WEIGHTS)
-  return assemble(
-    tracks.map((_, i) => i),
-    ctx,
-    weights,
-    arcName,
-  )
 }
 
 /**
@@ -406,20 +397,20 @@ export function sequenceInOrder(
 export function insertWhereBest(
   order: AnalyzedTrack[],
   extras: AnalyzedTrack[],
-  options: { arc?: ArcName; pinned?: ReadonlySet<string> } = {},
+  options: {
+    plan?: SetPlan
+    pinned?: ReadonlySet<string>
+    energies?: ReadonlyMap<string, number>
+  } = {},
 ): string[] {
-  const all = [...order, ...extras]
-  const ctx = buildContext(
-    all,
-    ARC_PRESETS[options.arc ?? 'journey'],
-    DEFAULT_WEIGHTS,
-    DEFAULT_OBJECTIVE_WEIGHTS,
-  )
-  const isPinned = (idx: number | undefined) =>
-    idx !== undefined && (options.pinned?.has(all[idx]!.id) ?? false)
+  const { plan = DEFAULT_PLAN, pinned } = options
+  const pool = preparePool([...order, ...extras], options.energies)
+  const isPinned = (i: number | undefined) => i !== undefined && !!pinned?.has(pool.ids[i]!)
 
   let current = order.map((_, i) => i)
-  for (let extra = order.length; extra < all.length; extra++) {
+  extras.forEach((_, k) => {
+    const extra = order.length + k
+    const points = scorer(pool, plan, current.length + 1)
     let best = [...current, extra]
     let bestScore = -Infinity
     for (let at = 0; at <= current.length; at++) {
@@ -427,13 +418,13 @@ export function insertWhereBest(
       const rightHeld = at === current.length || isPinned(current[at])
       if (current.length > 0 && leftHeld && rightHeld) continue
       const candidate = current.toSpliced(at, 0, extra)
-      const score = objective(candidate, ctx)
+      const score = candidate.reduce((sum, _, p) => sum + points(candidate, p), 0)
       if (score > bestScore) {
         bestScore = score
         best = candidate
       }
     }
     current = best
-  }
-  return current.map((i) => all[i]!.id)
+  })
+  return current.map((i) => pool.ids[i]!)
 }

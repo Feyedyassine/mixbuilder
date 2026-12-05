@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { serializeSet, toTrackRef } from '@/storage/sets-store'
+import { evenly } from '@/sequencing/arc'
+import { planFromArc, type SetPlan } from '@/sequencing/plan'
+import { planOf, serializeSet, toTrackRef } from '@/storage/sets-store'
 import { sequenceInOrder, type AnalyzedTrack } from '@/sequencing/sequencer'
 import { makeTrack } from '@/sequencing/fixtures'
 import type { TrackDisplay } from '@/export/build'
@@ -12,11 +14,17 @@ describe('serializeSet', () => {
   const features = makeTrack({ bpm: 124, camelot: '8A' })
   const refFor = (h: string) => toTrackRef(h, display.get(h), features)
 
-  it('captures ordered hashes, display info, BPM/key and arc', () => {
-    const data = serializeSet({ arc: 'warmup', order: ['h1', 'h2'], pinned: [], bench: [] }, refFor)
+  const warmup = planFromArc('warmup')
+
+  it('captures ordered hashes, display info, BPM/key and the plan', () => {
+    const data = serializeSet(
+      { plan: warmup, order: ['h1', 'h2'], pinned: [], bench: [], out: [] },
+      refFor,
+    )
     expect(data).toEqual({
       version: 1,
       arc: 'warmup',
+      plan: warmup,
       tracks: [
         { hash: 'h1', fileName: 'one.mp3', title: 'One', artist: 'X', bpm: 124, camelot: '8A' },
         {
@@ -32,10 +40,31 @@ describe('serializeSet', () => {
     })
   })
 
-  it('keeps pins and the bench', () => {
-    const data = serializeSet({ arc: 'flat', order: ['h1'], pinned: ['h1'], bench: ['h2'] }, refFor)
+  it('keeps pins, the other tracks and which of them were taken out', () => {
+    const data = serializeSet(
+      { plan: warmup, order: ['h1'], pinned: ['h1'], bench: ['h2', 'h3'], out: ['h3', 'gone'] },
+      refFor,
+    )
     expect(data.pinned).toEqual(['h1'])
-    expect(data.bench?.map((t) => t.title)).toEqual(['Two'])
+    expect(data.bench?.map((t) => t.hash)).toEqual(['h2', 'h3'])
+    expect(data.out).toEqual(['h3'])
+  })
+
+  it('brings the plan back, also for sets saved when there was only an arc', () => {
+    const drawn: SetPlan = {
+      arc: 'custom',
+      energy: evenly(0.9, 0.2, 0.9),
+      tempo: 'custom',
+      bpm: evenly(120, 126),
+      matchKeys: false,
+      minutes: 90,
+    }
+    const data = serializeSet(
+      { plan: drawn, order: ['h1'], pinned: [], bench: [], out: [] },
+      refFor,
+    )
+    expect(planOf(data)).toEqual(drawn)
+    expect(planOf({ version: 1, arc: 'peak', tracks: [] })).toEqual(planFromArc('peak'))
   })
 
   it('saves a track that has no analysis here without inventing BPM or key', () => {
