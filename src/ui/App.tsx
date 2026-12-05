@@ -21,7 +21,7 @@ function sharedSetId(path: string): string | null {
 }
 
 const TITLES: Partial<Record<Page, string>> = {
-  app: 'mixbuilder — Free AI DJ Set Builder',
+  app: 'mixbuilder — Free AI DJ Set Maker & Builder',
   finder: 'BPM & Key Finder — free, in your browser | mixbuilder',
   wheel: 'Camelot Wheel — interactive harmonic mixing chart | mixbuilder',
 }
