@@ -452,37 +452,38 @@ export default function SetBuilder({
     })()
   }, [opened, attachFiles])
 
-  // Tracks of the set analyzed before variety existed get what it needs: one at a time,
-  // in the background, as long as nothing else is going on.
-  const describing = useRef(false)
+  // Tracks of the set analyzed before variety existed get what it needs in the background,
+  // as long as nothing else is going on. Three at a time on computers; a decoded track
+  // takes a lot of memory, so phones do one.
+  const describing = useRef(0)
   const described = useRef(new Set<string>())
   const [describeRound, setDescribeRound] = useState(0)
   useEffect(() => {
-    if (busy || describing.current) return
-    const track = (edit.order ?? [])
+    if (busy) return
+    const atOnce = window.matchMedia?.('(pointer: fine)').matches ? 3 : 1
+    const waiting = (edit.order ?? [])
       .filter((id) => {
         const a = analyses[id]
         return isFeatures(a) && !a.character && !described.current.has(id)
       })
-      .map((id) => files.get(id))
-      .find((t) => t !== undefined)
-    if (!track) return
-    const id = track.contentHash
-    describing.current = true
-    described.current.add(id)
-    void addCharacter(track.file, id)
-      .then((character) => {
-        if (!character) return
-        setAnalyses((p) => {
-          const a = p[id]
-          return isFeatures(a) ? { ...p, [id]: { ...a, character } } : p
+      .flatMap((id) => files.get(id) ?? [])
+    for (const { file, contentHash: id } of waiting.slice(0, atOnce - describing.current)) {
+      describing.current += 1
+      described.current.add(id)
+      void addCharacter(file, id)
+        .then((character) => {
+          if (!character) return
+          setAnalyses((p) => {
+            const a = p[id]
+            return isFeatures(a) ? { ...p, [id]: { ...a, character } } : p
+          })
         })
-      })
-      .catch(() => {})
-      .finally(() => {
-        describing.current = false
-        setDescribeRound((n) => n + 1)
-      })
+        .catch(() => {})
+        .finally(() => {
+          describing.current -= 1
+          setDescribeRound((n) => n + 1)
+        })
+    }
   }, [busy, edit.order, analyses, files, describeRound])
 
   const addTracks = async (

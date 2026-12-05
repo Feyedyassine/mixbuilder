@@ -377,6 +377,23 @@ describe('variety', () => {
     expect([...db.features.values()].every((f) => !!(f as TrackFeatures).character)).toBe(true)
   })
 
+  it.each([
+    ['three tracks at once on a computer', true, 3],
+    ['one at a time on a phone', false, 1],
+  ])('measures %s', async (_where, matches, atOnce) => {
+    cleanup()
+    db.features.clear()
+    vi.stubGlobal('matchMedia', () => ({ matches }))
+    service.describe.mockReset().mockReturnValue(new Promise(() => {}))
+    renderBuilder()
+    addFiles(NAMES)
+    click(/Build set/)
+    await waitFor(() => expect(service.describe).toHaveBeenCalledTimes(atOnce))
+    await act(() => new Promise((r) => setTimeout(r, 50)))
+    expect(service.describe).toHaveBeenCalledTimes(atOnce)
+    vi.unstubAllGlobals()
+  })
+
   it('explains itself when asked', async () => {
     fireEvent.click(await note())
     const details = document.getElementById('variety-details')!
