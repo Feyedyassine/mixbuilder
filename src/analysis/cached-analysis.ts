@@ -1,4 +1,5 @@
-import { analyzeAudioFile } from './analysis-service'
+import { analyzeAudioFile, describeAudioFile } from './analysis-service'
+import type { TrackCharacter } from './feature-schema'
 import { localGet, localSet } from '@/storage/idb-cache'
 import { getOverride } from '@/storage/overrides'
 import { applyOverride, resolveFeatures, type ResolvedFeatures } from '@/storage/feature-resolver'
@@ -14,4 +15,14 @@ export async function analyzeWithCache(file: File, hash: string): Promise<Resolv
   )
   const override = await getOverride(hash).catch(() => null)
   return override ? { ...resolved, features: applyOverride(resolved.features, override) } : resolved
+}
+
+/** Complete a stored analysis made before tracks had a character. */
+export async function addCharacter(file: File, hash: string): Promise<TrackCharacter | null> {
+  const stored = await localGet(hash)
+  if (!stored) return null
+  if (stored.character) return stored.character
+  const character = await describeAudioFile(file, stored.tempo.bpm)
+  await localSet(hash, { ...stored, character })
+  return character
 }

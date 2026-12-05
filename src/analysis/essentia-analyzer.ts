@@ -3,6 +3,7 @@ import type { EssentiaVector } from 'essentia.js/dist/essentia.js-core.es.js'
 import type { Analyzer } from './analyzer'
 import { FEATURE_SCHEMA_VERSION, type Section, type TrackFeatures } from './feature-schema'
 import { toCamelot } from './camelot'
+import { describeCharacter } from './character'
 import { analyzeEnergy } from './energy'
 import { segmentStructure } from './structure'
 import { profileForRange, spectralFrames } from './spectral'
@@ -67,6 +68,7 @@ export class EssentiaAnalyzer implements Analyzer {
       energy,
       spikesSec,
       sections,
+      character: describeCharacter(mono, sampleRate, tempo.bpm),
     }
   }
 

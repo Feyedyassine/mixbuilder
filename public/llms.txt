@@ -14,6 +14,7 @@ Source code (AGPL-3.0): https://github.com/Feyedyassine/mixbuilder
 - Sequences the tracks into a set by scoring every transition on key compatibility (Camelot wheel), tempo difference, energy flow and bass clashes.
 - Lets you draw the set's energy curve by dragging points, starting from Warm-up (builds steadily), Peak-time (high energy throughout), Journey (rises to a late peak, then eases down) or Flat (steady). Shows what your tracks can do behind the curve, live.
 - Makes a set of a chosen length (e.g. 90 minutes) by picking the tracks that fit best, or uses all tracks.
+- Describes how varied a set is, from very consistent to very varied, by comparing the tracks' sound and rhythm.
 - Optionally follows a BPM curve you draw (or climbs, or holds steady), and can match keys or ignore them.
 - Suggests a mix point for each transition and lets you preview it (plays the outro of one track into the intro of the next).
 - Lets you drag to reorder, pin tracks in place and rebuild the rest around them, take tracks out and add them back where they fit best, undo changes, and correct a track's BPM or key.

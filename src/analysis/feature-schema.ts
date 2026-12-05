@@ -72,6 +72,12 @@ export interface Section {
   profile: InstrumentationProfile
 }
 
+/** Fingerprints for comparing tracks; see character.ts. The numbers mean little alone. */
+export interface TrackCharacter {
+  tone: number[]
+  rhythm: number[]
+}
+
 export interface TrackFeatures {
   schemaVersion: number
   durationSec: number
@@ -84,4 +90,6 @@ export interface TrackFeatures {
   spikesSec: number[]
   /** Structural sections (intro/build/drop/breakdown/outro) with profiles. */
   sections: Section[]
+  /** Missing on tracks analyzed before it existed; added once their file is at hand. */
+  character?: TrackCharacter
 }

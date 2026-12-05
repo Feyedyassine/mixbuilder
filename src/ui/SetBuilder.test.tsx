@@ -42,6 +42,14 @@ vi.mock('@/storage/idb-cache', () => ({
     }),
 }))
 
+// Decoding needs a browser. Each track's groove differs from the others'.
+const service = vi.hoisted(() => ({ describe: vi.fn() }))
+vi.mock('@/analysis/analysis-service', () => ({
+  analyzeAudioFile: vi.fn(),
+  describeAudioFile: service.describe,
+  disposeAnalysisPool: vi.fn(),
+}))
+
 const NAMES = ['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo']
 const features = (i: number) =>
   makeTrack({ bpm: 120 + i * 2, camelot: `${(i % 12) + 1}A` }) as TrackFeatures
@@ -107,6 +115,10 @@ const moveTo = (track: string, position: number) =>
   retype(new RegExp(`^Position of ${track}:`), String(position))
 
 beforeEach(() => {
+  service.describe.mockReset().mockImplementation(async (file: File) => ({
+    tone: [0, 0, 0],
+    rhythm: NAMES.map((n) => (file.name.startsWith(n) ? 2 : 0)),
+  }))
   renderBuilder()
   addFiles(NAMES)
   click(/Build set/)
@@ -354,6 +366,39 @@ describe('shaping the set', () => {
   })
 })
 
+describe('variety', () => {
+  const note = () => screen.findByLabelText(/^Variety: /, {}, { timeout: 4000 })
+
+  it('appears once the tracks analyzed before it existed have caught up', async () => {
+    expect(screen.queryByLabelText(/^Variety/)).toBeNull()
+    expect(await note()).toHaveTextContent(/varied/i)
+    expect(service.describe).toHaveBeenCalledTimes(5)
+    // Kept for next time.
+    expect([...db.features.values()].every((f) => !!(f as TrackFeatures).character)).toBe(true)
+  })
+
+  it('explains itself when asked', async () => {
+    fireEvent.click(await note())
+    const details = document.getElementById('variety-details')!
+    expect(details).toHaveTextContent(/Sound.*Very consistent/)
+    expect(details).toHaveTextContent(/Rhythm.*Very varied/)
+    expect(details).toHaveTextContent(/Mood.*Almost all minor keys/)
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(document.getElementById('variety-details')).toBeNull()
+  })
+
+  it('stays away when a file can’t be read', async () => {
+    cleanup()
+    service.describe.mockReset().mockRejectedValue(new Error('no audio'))
+    db.features.clear()
+    renderBuilder()
+    addFiles(NAMES)
+    click(/Build set/)
+    await waitFor(() => expect(service.describe).toHaveBeenCalledTimes(5))
+    expect(screen.queryByLabelText(/^Variety/)).toBeNull()
+  })
+})
+
 describe('saving and reopening', () => {
   const record = () => [...db.sets.values()][0] as SavedSetRecord
   const openSaved = async (name: string) => {
@@ -391,6 +436,8 @@ describe('saving and reopening', () => {
   it('never drops tracks that aren’t analyzed in this browser', async () => {
     const before = setOrder()
     await save()
+    // Let the background work finish, or it would save the analysis again.
+    await screen.findByLabelText(/^Variety/, {}, { timeout: 4000 })
     cleanup()
     db.features.delete(before[2]!)
     renderBuilder()

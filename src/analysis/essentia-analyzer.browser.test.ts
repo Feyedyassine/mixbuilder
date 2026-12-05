@@ -54,6 +54,8 @@ describe('EssentiaAnalyzer via worker (browser)', () => {
     expect(f.energy.score).toBeGreaterThanOrEqual(1)
     expect(f.energy.score).toBeLessThanOrEqual(10)
     expect(Array.isArray(f.spikesSec)).toBe(true)
+    expect(f.character?.tone).toHaveLength(24)
+    expect(f.character?.rhythm).toHaveLength(48)
   })
 
   it('produces contiguous labeled sections with normalized profiles', async () => {

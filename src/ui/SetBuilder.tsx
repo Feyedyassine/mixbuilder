@@ -11,7 +11,7 @@ import { findInFolder, openLinked } from '@/ingestion/reconnect'
 import { ingestFiles, type IngestProgress } from '@/ingestion/ingest'
 import type { TrackFile } from '@/ingestion/types'
 import { disposeAnalysisPool } from '@/analysis/analysis-service'
-import { analyzeWithCache } from '@/analysis/cached-analysis'
+import { addCharacter, analyzeWithCache } from '@/analysis/cached-analysis'
 import type { TrackFeatures } from '@/analysis/feature-schema'
 import { defaultPoolSize } from '@/analysis/worker-pool'
 import { runWithConcurrency } from '@/lib/concurrency'
@@ -41,6 +41,7 @@ import {
   type TransitionInfo,
 } from '@/sequencing/sequencer'
 import { computeFits, type TrackFit } from '@/sequencing/fit'
+import { varietyOf } from '@/sequencing/variety'
 import { formatMinutes, samePlan, type SetPlan } from '@/sequencing/plan'
 import { setOverride } from '@/storage/overrides'
 import { applyOverride } from '@/storage/feature-resolver'
@@ -61,6 +62,7 @@ import SetGraph from '@/ui/SetGraph'
 import SetList, { type SetRow } from '@/ui/SetList'
 import { ui } from '@/ui/styles'
 import { SectionLegend } from '@/ui/track-visuals'
+import VarietyNote from '@/ui/VarietyNote'
 import { playJunction, type PreviewHandle } from '@/ui/junction-preview'
 import { trackEvent } from '@/lib/analytics'
 import { registerTrackReceiver } from '@/state/track-handoff'
@@ -203,6 +205,11 @@ export default function SetBuilder({
     })
     return sequenceInOrder(list, energies)
   }, [edit.order, analyses, energies])
+
+  const variety = useMemo(
+    () => (built ? varietyOf(built.order.map((t) => t.features)) : null),
+    [built],
+  )
 
   // What a (re)build picks from: everything the DJ didn't take out.
   const pool = useMemo(
@@ -444,6 +451,39 @@ export default function SetBuilder({
       }
     })()
   }, [opened, attachFiles])
+
+  // Tracks of the set analyzed before variety existed get what it needs: one at a time,
+  // in the background, as long as nothing else is going on.
+  const describing = useRef(false)
+  const described = useRef(new Set<string>())
+  const [describeRound, setDescribeRound] = useState(0)
+  useEffect(() => {
+    if (busy || describing.current) return
+    const track = (edit.order ?? [])
+      .filter((id) => {
+        const a = analyses[id]
+        return isFeatures(a) && !a.character && !described.current.has(id)
+      })
+      .map((id) => files.get(id))
+      .find((t) => t !== undefined)
+    if (!track) return
+    const id = track.contentHash
+    describing.current = true
+    described.current.add(id)
+    void addCharacter(track.file, id)
+      .then((character) => {
+        if (!character) return
+        setAnalyses((p) => {
+          const a = p[id]
+          return isFeatures(a) ? { ...p, [id]: { ...a, character } } : p
+        })
+      })
+      .catch(() => {})
+      .finally(() => {
+        describing.current = false
+        setDescribeRound((n) => n + 1)
+      })
+  }, [busy, edit.order, analyses, files, describeRound])
 
   const addTracks = async (
     pick: () => Promise<Awaited<ReturnType<typeof pickAudioFiles>>>,
@@ -824,7 +864,7 @@ export default function SetBuilder({
               </button>
             </div>
           )}
-          <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+          <div className="relative mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="font-mono text-lg tabular-nums text-signal-500">
               {built.transitions.length > 0 ? `${(built.totalScore * 100).toFixed(0)}%` : '—'}
             </span>
@@ -834,6 +874,12 @@ export default function SetBuilder({
                 {formatMinutes(setMinutes(built.order.map((t) => t.features)))}
               </b>{' '}
               · {edit.order!.length} tracks
+              {variety && (
+                <>
+                  {' '}
+                  · <VarietyNote variety={variety} />
+                </>
+              )}
             </span>
             <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
               <input
