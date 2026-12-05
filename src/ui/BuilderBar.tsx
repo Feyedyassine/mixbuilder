@@ -11,7 +11,15 @@ import { energyLabel, formatMinutes, type SetPlan } from '@/sequencing/plan'
 import { HistoryButton } from '@/ui/builder-parts'
 import { linePath } from '@/ui/chart-utils'
 import CurveEditor from '@/ui/CurveEditor'
-import { trendOf, type BpmRange, type PlanPreview } from '@/ui/plan-preview'
+import type { TipTrack } from '@/ui/graph-tools'
+import {
+  straysFrom,
+  tempoJumps,
+  trendOf,
+  type BpmRange,
+  type PlanPreview,
+  type SetDot,
+} from '@/ui/plan-preview'
 import { ui } from '@/ui/styles'
 
 // The builder's controls, always in reach at the bottom of the screen: one slim row, with
@@ -59,6 +67,8 @@ interface PanelProps {
   onDrawing: (drawing: boolean) => void
   /** The set this plan gives. Null while there's nothing to build from. */
   preview: PlanPreview | null
+  /** The track behind a dot, for its label. */
+  trackAt: (dot: SetDot, i: number) => TipTrack
   bpmRange: BpmRange
   /** How long all available tracks play. */
   available: number
@@ -72,6 +82,7 @@ function PlanPanel({
   onPlan,
   onDrawing,
   preview,
+  trackAt,
   bpmRange,
   available,
   onCancel,
@@ -81,6 +92,18 @@ function PlanPanel({
   const { low, high } = bpmRange
   const bpmAt = (...shares: number[]) => evenly(...shares.map((s) => low + s * (high - low)))
   const auto = tab === 'bpm' && !plan.bpm
+
+  // The tracks on the graph, with those that stand out marked.
+  const dots = preview?.dots ?? []
+  const line = dots.map((d) => ({ x: d.x, y: tab === 'energy' ? d.energy : d.bpm }))
+  const odd =
+    tab === 'energy'
+      ? straysFrom(line, plan.energy)
+      : plan.bpm
+        ? straysFrom(line, plan.bpm, high - low)
+        : tempoJumps(dots.map((d) => d.bpm))
+  const tracks = line.map((p, i) => ({ ...p, odd: odd[i]! }))
+  const oddCount = odd.filter(Boolean).length
 
   // Suggest a length the DJ has the music for.
   const suggested =
@@ -155,7 +178,8 @@ function PlanPanel({
           key="energy"
           label="Energy"
           points={plan.energy}
-          tracks={preview?.energy ?? []}
+          tracks={tracks}
+          trackAt={(i) => trackAt(dots[i]!, i)}
           low={0}
           high={1}
           lowLabel="Low"
@@ -169,9 +193,10 @@ function PlanPanel({
         <CurveEditor
           key="bpm"
           label="BPM"
-          points={plan.bpm ?? (preview ? trendOf(preview.bpm) : bpmAt(0.5, 0.5, 0.5, 0.5, 0.5))}
+          points={plan.bpm ?? (preview ? trendOf(line) : bpmAt(0.5, 0.5, 0.5, 0.5, 0.5))}
           following={auto}
-          tracks={preview?.bpm ?? []}
+          tracks={tracks}
+          trackAt={(i) => trackAt(dots[i]!, i)}
           low={low}
           high={high}
           lowLabel={String(low)}
@@ -193,9 +218,15 @@ function PlanPanel({
           <i className="h-1.5 w-1.5 rounded-full bg-signal-500" />
           What your tracks give
         </span>
+        {oddCount > 0 && (
+          <span className="flex items-center gap-1.5">
+            <i className="h-1.5 w-1.5 rounded-full bg-red-400" />
+            {oddCount} {auto ? (oddCount === 1 ? 'big jump' : 'big jumps') : 'off your curve'}
+          </span>
+        )}
         {preview && (
           <span className="tabular-nums sm:ml-auto">
-            {preview.count} tracks · {formatMinutes(preview.minutes)} ·{' '}
+            {dots.length} tracks · {formatMinutes(preview.minutes)} ·{' '}
             {Math.round(preview.inKey * 100)}% in key · biggest jump {preview.biggestJump} BPM
           </span>
         )}

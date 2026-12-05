@@ -39,6 +39,9 @@ function atFullPower(f: TrackFeatures, trait: Trait): number {
 const place = (value: number, low: number, high: number) =>
   1 / (1 + Math.exp((-4 * (value - (low + high) / 2)) / (high - low)))
 
+/** Energy as shown to the DJ: a whole number from 1 to 10. */
+export const energyLevel = (f: TrackFeatures) => Math.max(1, Math.round(trackEnergy(f)))
+
 export function trackEnergy(f: TrackFeatures): number {
   let sum = 0
   for (const [name, { low, high, weight }] of Object.entries(RANGES)) {

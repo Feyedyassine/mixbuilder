@@ -38,3 +38,7 @@ docs/going-closed-source.md
 
 # Wrangler local state (D1 dev database, build output)
 .wrangler
+
+# Screenshots of failed browser tests
+.vitest-attachments/
+__screenshots__/

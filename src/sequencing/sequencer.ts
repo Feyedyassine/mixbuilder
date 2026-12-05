@@ -92,14 +92,18 @@ const overlapSec = (f: TrackFeatures) => {
   return Math.min(60, Math.max(0, f.durationSec - outro.startSec))
 }
 
-/** How long a set plays, with each track mixed into the next. */
-export function setMinutes(tracks: TrackFeatures[]): number {
-  const sec = tracks.reduce(
-    (sum, f, i) => sum + f.durationSec - (i < tracks.length - 1 ? overlapSec(f) : 0),
-    0,
-  )
-  return sec / 60
+/** When each track of a set starts and ends, in minutes, mixed into one another. */
+export function playTimes(tracks: TrackFeatures[]): { start: number; end: number }[] {
+  let start = 0
+  return tracks.map((f) => {
+    const times = { start: start / 60, end: (start + f.durationSec) / 60 }
+    start += f.durationSec - overlapSec(f)
+    return times
+  })
 }
+
+/** How long a set plays. */
+export const setMinutes = (tracks: TrackFeatures[]) => playTimes(tracks).at(-1)?.end ?? 0
 
 // Scoring a pair is the slow part and the same pairs come up on every rebuild, so they're
 // kept as long as the tracks' analysis is (a corrected key or BPM is a new analysis).

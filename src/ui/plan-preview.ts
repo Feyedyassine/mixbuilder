@@ -1,41 +1,86 @@
 import { inKey } from '@/analysis/camelot'
 import type { TrackFeatures } from '@/analysis/feature-schema'
-import type { CurvePoint } from '@/sequencing/arc'
-import { setMinutes } from '@/sequencing/sequencer'
+import { curveAt, type CurvePoint } from '@/sequencing/arc'
+import { playTimes } from '@/sequencing/sequencer'
 
-// What the curve editor shows about the set a plan would give.
+// What the graphs show: a set's tracks over time, and which of them stand out.
 
+/** A track on a graph. */
+export interface SetDot {
+  id: string
+  /** The middle of the track as a share of the set, 0–1. */
+  x: number
+  /** From the calmest (0) to the most intense (1) of the DJ's tracks. */
+  energy: number
+  bpm: number
+}
+
+export function dotsOf(
+  tracks: { id: string; features: TrackFeatures }[],
+  energies: number[],
+): SetDot[] {
+  const times = playTimes(tracks.map((t) => t.features))
+  const total = times.at(-1)?.end || 1
+  return tracks.map(({ id, features }, i) => ({
+    id,
+    x: (times[i]!.start + times[i]!.end) / 2 / total,
+    energy: energies[i]!,
+    bpm: features.tempo.bpm,
+  }))
+}
+
+/** How far from the curve a track stands out, as a share of the graph's height. */
+const STRAY = 0.2
+
+/** Which points are far from the curve. `height` is the range the graph shows. */
+export function straysFrom(points: CurvePoint[], curve: CurvePoint[], height = 1): boolean[] {
+  const at = curveAt(curve)
+  return points.map((p) => Math.abs(p.y - at(p.x)) > STRAY * height)
+}
+
+/** Where a tempo change stops being an easy mix: what the set list calls a mismatch. */
+const BIG_JUMP = 0.036
+
+/**
+ * Which tracks jump in tempo from the one before. Half and double time count as the same
+ * tempo, and after a single odd track, coming back isn't another jump.
+ */
+export function tempoJumps(bpms: number[]): boolean[] {
+  const jumps = (from: number, to: number) =>
+    Math.min(...[to, to / 2, to * 2].map((b) => Math.max(b, from) / Math.min(b, from) - 1)) >
+    BIG_JUMP
+  const odd: boolean[] = []
+  bpms.forEach((bpm, i) => {
+    const jump = i > 0 && jumps(bpms[i - 1]!, bpm)
+    const back = odd[i - 1] === true && i > 1 && !jumps(bpms[i - 2]!, bpm)
+    odd.push(jump && !back)
+  })
+  return odd
+}
+
+/** The set a plan would give, summed up. */
 export interface PlanPreview {
-  count: number
   minutes: number
   /** Share of mixes in key, 0–1. */
   inKey: number
   /** Biggest tempo change between two tracks, in BPM. */
   biggestJump: number
-  /** Each track at the moment it plays (x) with its energy and its BPM. */
-  energy: CurvePoint[]
-  bpm: CurvePoint[]
+  dots: SetDot[]
 }
 
-export function previewOf(tracks: TrackFeatures[], energies: number[]): PlanPreview {
-  const minutes = setMinutes(tracks)
-  let start = 0
-  const middles = tracks.map((f, i) => {
-    const x = (start + f.durationSec / 120) / minutes
-    start = setMinutes(tracks.slice(0, i + 2)) - (tracks[i + 1]?.durationSec ?? 0) / 60
-    return Math.min(1, x)
-  })
-  const mixes = tracks.slice(1).map((to, i) => ({ from: tracks[i]!, to }))
-  const harmonic = mixes.filter((m) => inKey(m.from.key.camelot, m.to.key.camelot)).length
+export function previewOf(
+  tracks: { id: string; features: TrackFeatures }[],
+  energies: number[],
+): PlanPreview {
+  const mixes = tracks.slice(1).map((to, i) => [tracks[i]!.features, to.features] as const)
+  const harmonic = mixes.filter(([from, to]) => inKey(from.key.camelot, to.key.camelot)).length
   return {
-    count: tracks.length,
-    minutes,
+    minutes: playTimes(tracks.map((t) => t.features)).at(-1)?.end ?? 0,
     inKey: mixes.length > 0 ? harmonic / mixes.length : 0,
     biggestJump: Math.round(
-      Math.max(0, ...mixes.map((m) => Math.abs(m.to.tempo.bpm - m.from.tempo.bpm))),
+      Math.max(0, ...mixes.map(([from, to]) => Math.abs(to.tempo.bpm - from.tempo.bpm))),
     ),
-    energy: middles.map((x, i) => ({ x, y: energies[i]! })),
-    bpm: middles.map((x, i) => ({ x, y: tracks[i]!.tempo.bpm })),
+    dots: dotsOf(tracks, energies),
   }
 }
 

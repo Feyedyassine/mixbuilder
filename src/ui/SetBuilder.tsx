@@ -55,10 +55,12 @@ import BenchList, { type BenchRow } from '@/ui/BenchList'
 import BuilderBar from '@/ui/BuilderBar'
 import Hero from '@/ui/Hero'
 import { Popover, RemoveButton, TrackCore, type Correction } from '@/ui/builder-parts'
-import { bpmRangeOf, previewOf } from '@/ui/plan-preview'
+import type { TipTrack } from '@/ui/graph-tools'
+import { bpmRangeOf, dotsOf, previewOf } from '@/ui/plan-preview'
+import SetGraph from '@/ui/SetGraph'
 import SetList, { type SetRow } from '@/ui/SetList'
 import { ui } from '@/ui/styles'
-import { ArcChart, SectionLegend } from '@/ui/track-visuals'
+import { SectionLegend } from '@/ui/track-visuals'
 import { playJunction, type PreviewHandle } from '@/ui/junction-preview'
 import { trackEvent } from '@/lib/analytics'
 import { registerTrackReceiver } from '@/state/track-handoff'
@@ -78,6 +80,9 @@ interface Notice {
 }
 
 const NOTICE_MS = 6000
+const SPOT_MS = 3000
+/** Of the page header, which stays on screen. */
+const HEADER_PX = 56
 const BENCH_ORDER: Record<BenchRow['kind'], number> = { new: 0, out: 1, spare: 2 }
 
 /** Getting an opened set's files back, which the browser forgets between visits. */
@@ -106,6 +111,8 @@ export default function SetBuilder({
   const [drawing, setDrawing] = useState(false)
   // Until the DJ decides, the panel is open before the first build and closed after.
   const [panelOpen, setPanelOpen] = useState<boolean | null>(null)
+  /** The track last picked on the graph, highlighted in the list for a moment. */
+  const [spotted, setSpotted] = useState<string | null>(null)
   /** Added since the last build. */
   const [newIds, setNewIds] = useState<ReadonlySet<string>>(new Set())
   const [progress, setProgress] = useState<IngestProgress | null>(null)
@@ -230,7 +237,7 @@ export default function SetBuilder({
     const order = setFor(shownPlan, drawing)
     const byId = new Map(library.map((t) => [t.id, t.features]))
     return previewOf(
-      order.map((id) => byId.get(id)!),
+      order.map((id) => ({ id, features: byId.get(id)! })),
       order.map((id) => energies.get(id)!),
     )
   }, [showPanel, busy, pool, setFor, shownPlan, drawing, library, energies])
@@ -337,6 +344,12 @@ export default function SetBuilder({
     const timer = setTimeout(() => setNotice(null), NOTICE_MS)
     return () => clearTimeout(timer)
   }, [notice])
+
+  useEffect(() => {
+    if (!spotted) return
+    const timer = setTimeout(() => setSpotted(null), SPOT_MS)
+    return () => clearTimeout(timer)
+  }, [spotted])
 
   // Ctrl/Cmd+Z and Shift+Z (or Ctrl+Y), except while typing or on another page.
   useEffect(() => {
@@ -644,6 +657,29 @@ export default function SetBuilder({
     }
   }
 
+  /** Names a dot on a graph. The plan's graph may show tracks that aren't in the set yet. */
+  const tipFor = (id: string, position: number): TipTrack => ({
+    position,
+    title: titleOf(id),
+    features: featuresOf(id)!,
+    ...(edit.order && !edit.order.includes(id) ? { note: 'Not in your set yet' } : {}),
+  })
+
+  /** From a dot on the graph to its row, in the middle of what the bar leaves free. */
+  const goToTrack = (id: string) => {
+    const row = rootRef.current?.querySelector(`[data-id="${CSS.escape(id)}"]`)
+    if (!row) return
+    const bar = getComputedStyle(document.documentElement).getPropertyValue('--builder-bar')
+    const free = window.innerHeight - (parseFloat(bar) || 0)
+    const { top, height } = row.getBoundingClientRect()
+    window.scrollTo({
+      top: window.scrollY + top + height / 2 - (HEADER_PX + free) / 2,
+      behavior: 'smooth',
+    })
+    setSpotted(id)
+    trackEvent('set_graph_used', { action: 'go_to_track' })
+  }
+
   const previewJunction = (info: TransitionInfo) => {
     previewRef.current?.stop()
     const from = files.get(info.fromId)?.file
@@ -887,7 +923,12 @@ export default function SetBuilder({
               </button>
             </p>
           )}
-          <ArcChart energies={built.energies} target={edit.plan.energy} />
+          <SetGraph
+            dots={dotsOf(built.order, built.energies)}
+            target={edit.plan.energy}
+            trackAt={(id) => tipFor(id, edit.order!.indexOf(id) + 1)}
+            onSelect={goToTrack}
+          />
           <SectionLegend />
         </div>
       )}
@@ -896,7 +937,7 @@ export default function SetBuilder({
       {setRows.length > 0 && (
         <SetList
           rows={setRows}
-          highlightId={notice?.trackId}
+          highlightId={spotted ?? notice?.trackId}
           onMove={moveTrack}
           onTogglePin={(id) =>
             act(edit.pinned.includes(id) ? 'unpin' : 'pin', (s) => togglePin(s, id))
@@ -1005,6 +1046,7 @@ export default function SetBuilder({
         onPlan={(next) => setDraft({ from: edit.plan, plan: next })}
         onDrawing={setDrawing}
         preview={preview}
+        trackAt={(dot, i) => tipFor(dot.id, i + 1)}
         bpmRange={bpmRange}
         available={setMinutes(library.map((t) => t.features))}
         onCancel={planChanged && hasSet ? () => setDraft(null) : undefined}

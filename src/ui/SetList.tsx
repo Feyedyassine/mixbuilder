@@ -73,6 +73,7 @@ export default function SetList({
               ref={rowRef(r.id)}
               {...rowProps(r.id)}
               data-track={r.title}
+              data-id={r.id}
               className={`group flex cursor-grab select-none items-center gap-2 py-2 pl-1 pr-2 transition-colors sm:gap-3 sm:pl-2 sm:pr-3 ${
                 drag?.id === r.id
                   ? 'opacity-40'

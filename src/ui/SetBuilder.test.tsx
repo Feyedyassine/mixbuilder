@@ -227,6 +227,16 @@ describe('editing a set', () => {
     for (const track of setOrder()) expect(row(track)).toHaveTextContent(/bpm(10|[1-9])energy/)
   })
 
+  it('finds a track from the graph', () => {
+    const graph = screen.getByRole('img', { name: /^Energy of the set/ })
+    const last = setOrder()[4]!
+    // jsdom has no layout: everything is at 0, so press far to the right.
+    fireEvent.pointerDown(graph, { clientX: 690 })
+    expect(screen.getByRole('tooltip')).toHaveTextContent(last)
+    fireEvent.click(graph, { clientX: 690 })
+    expect(row(last).className).toContain('bg-signal-500/15')
+  })
+
   it('holds on to a typo instead of saving it', () => {
     const track = setOrder()[0]!
     const field = retype(new RegExp(`^Correct key of ${track}`), '13Z')

@@ -1,7 +1,9 @@
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { curveAt, type CurvePoint } from '@/sequencing/arc'
 import { formatMinutes } from '@/sequencing/plan'
-import { pointsToArea, pointsToLine } from './chart-utils'
+import { pointsToLine } from './chart-utils'
+import { TrackLine, TrackTip } from './graph-parts'
+import { nearestDot, useSize, type TipTrack } from './graph-tools'
 
 // Drag the points to say how the set should develop; the dots behind show what the DJ's
 // tracks can do. Pressing anywhere grabs the nearest point, so fingers needn't hit one
@@ -24,8 +26,10 @@ interface Props {
   points: CurvePoint[]
   /** The points only follow the tracks so far; dragging one takes over. */
   following?: boolean
-  /** The tracks of the set these settings give. */
-  tracks: CurvePoint[]
+  /** The tracks of the set these settings give. Odd ones are marked. */
+  tracks: (CurvePoint & { odd: boolean })[]
+  /** The track behind a dot, for its label. */
+  trackAt: (i: number) => TipTrack
   /** Values at the bottom and top of the chart. */
   low: number
   high: number
@@ -45,6 +49,7 @@ export default function CurveEditor({
   points,
   following = false,
   tracks,
+  trackAt,
   low,
   high,
   lowLabel,
@@ -55,19 +60,10 @@ export default function CurveEditor({
   onChange,
   onDrawing,
 }: Props) {
-  const box = useRef<HTMLDivElement>(null)
-  const [size, setSize] = useState({ width: 640, height: 176 })
+  const [box, size] = useSize<HTMLDivElement>({ width: 640, height: 176 })
   const [active, setActive] = useState<number | null>(null)
-
-  useLayoutEffect(() => {
-    const el = box.current
-    if (!el || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(() => {
-      if (el.clientWidth > 0) setSize({ width: el.clientWidth, height: el.clientHeight })
-    })
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [])
+  /** The track the mouse is at. Fingers draw, so they don't get labels here. */
+  const [hovered, setHovered] = useState<number | null>(null)
 
   const width = size.width - PAD.left - PAD.right
   const height = size.height - PAD.top - PAD.bottom
@@ -81,7 +77,7 @@ export default function CurveEditor({
     toX(i / 60),
     toY(curve(i / 60)),
   ])
-  const dots = tracks.map((p): [number, number] => [toX(p.x), toY(p.y)])
+  const dots = tracks.map((t) => ({ x: toX(t.x), y: toY(t.y), odd: t.odd }))
 
   const place = (i: number, x: number, y: number) => {
     const last = points.length - 1
@@ -110,13 +106,14 @@ export default function CurveEditor({
     )
     e.currentTarget.setPointerCapture(e.pointerId)
     setActive(i)
+    setHovered(null)
     onDrawing(true)
     place(i, x, y)
   }
   const drag = (e: PointerEvent) => {
-    if (active === null) return
     const { x, y } = under(e)
-    place(active, x, y)
+    if (active !== null) place(active, x, y)
+    else if (e.pointerType === 'mouse') setHovered(nearestDot(dots, toX(x)))
   }
   const release = () => {
     if (active === null) return
@@ -131,6 +128,7 @@ export default function CurveEditor({
   }
 
   const held = active === null ? undefined : points[active]
+  const pointed = hovered !== null && hovered < dots.length ? hovered : null
   return (
     <div
       ref={box}
@@ -138,6 +136,7 @@ export default function CurveEditor({
       onPointerMove={drag}
       onPointerUp={release}
       onPointerCancel={release}
+      onPointerLeave={() => setHovered(null)}
       className="relative h-40 w-full cursor-grab touch-none select-none rounded-lg border border-neutral-800 bg-neutral-950/60 active:cursor-grabbing sm:h-44"
     >
       <svg width={size.width} height={size.height} className="block" fontSize="10" aria-hidden>
@@ -161,22 +160,7 @@ export default function CurveEditor({
         <text x={8} y={floor} fill="#8a8a8a">
           {lowLabel}
         </text>
-        {dots.length > 0 && (
-          <>
-            <path d={pointsToArea(dots, floor)} fill="rgba(245,166,35,0.08)" />
-            <path
-              d={pointsToLine(dots)}
-              fill="none"
-              stroke="#f5a623"
-              strokeOpacity={0.55}
-              strokeWidth={1.5}
-              strokeLinejoin="round"
-            />
-            {dots.map(([x, y], i) => (
-              <circle key={i} cx={x} cy={y} r={dots.length > 40 ? 1.8 : 2.6} fill="#f5a623" />
-            ))}
-          </>
-        )}
+        <TrackLine dots={dots} floor={floor} active={pointed} />
         <path
           d={pointsToLine(line)}
           fill="none"
@@ -203,6 +187,14 @@ export default function CurveEditor({
           style={{ left: toX(p.x), top: toY(p.y) }}
         />
       ))}
+      {pointed !== null && (
+        <TrackTip
+          track={trackAt(pointed)}
+          dot={dots[pointed]!}
+          width={size.width}
+          below={dots[pointed]!.y < 56}
+        />
+      )}
       {held && showValue && (
         <span
           className="pointer-events-none absolute -translate-x-1/2 whitespace-nowrap rounded bg-indigo-500 px-1.5 py-0.5 font-mono text-[11px] text-white"
