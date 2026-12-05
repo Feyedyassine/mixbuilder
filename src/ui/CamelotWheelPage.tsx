@@ -56,7 +56,7 @@ export default function CamelotWheelPage() {
           {/* Club light: a soft glow in the selected key's colour. */}
           <div
             aria-hidden
-            className="pointer-events-none absolute inset-[-12%] rounded-full blur-3xl transition-[background] duration-700"
+            className="pointer-events-none absolute inset-[-4%] rounded-full sm:inset-[-12%] blur-3xl transition-[background] duration-700"
             style={{
               background: `radial-gradient(circle, hsl(${hue} 85% 50% / 0.22) 0%, hsl(${hue} 85% 40% / 0.08) 40%, transparent 68%)`,
             }}
