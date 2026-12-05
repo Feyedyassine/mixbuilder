@@ -1,4 +1,5 @@
 import type { TrackFeatures } from '@/analysis/feature-schema'
+import { trackEnergy } from '@/analysis/track-energy'
 import { introSection, outroSection, scoreTransition } from './scoring'
 import { DEFAULT_WEIGHTS, type ScoringWeights } from './weights'
 import type { AnalyzedTrack } from './sequencer'
@@ -74,7 +75,7 @@ function buildDims(tracks: AnalyzedTrack[]): Dim[] {
     },
     {
       key: 'energy',
-      values: feat.map((f) => f.energy.score),
+      values: feat.map(trackEnergy),
       describe: (h) => (h ? 'higher energy than the set' : 'lower energy than the set'),
       format: (v, m) => `energy ${v.toFixed(1)} vs set median ${m.toFixed(1)}`,
     },

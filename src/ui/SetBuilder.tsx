@@ -867,10 +867,7 @@ export default function SetBuilder({
               )}
             </p>
           )}
-          <ArcChart
-            energies={built.order.map((t) => t.features.energy.score / 10)}
-            arc={edit.arc}
-          />
+          <ArcChart energies={built.energies} arc={edit.arc} />
           <SectionLegend />
         </div>
       )}

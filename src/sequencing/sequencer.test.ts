@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { insertWhereBest, optimizeSet, type AnalyzedTrack } from '@/sequencing/sequencer'
+import {
+  insertWhereBest,
+  optimizeSet,
+  type AnalyzedTrack,
+  relativeEnergy,
+} from '@/sequencing/sequencer'
 import { makeTrack } from '@/sequencing/fixtures'
 
 function rng(seed: number): () => number {
@@ -165,5 +170,41 @@ describe('insertWhereBest', () => {
 
   it('can fill an empty set', () => {
     expect(insertWhereBest([], [t('x', 125), t('y', 126)])).toHaveLength(2)
+  })
+})
+
+describe('relativeEnergy', () => {
+  /** A track whose only difference is how hard its drop hits. */
+  const hitting = (percussiveness: number) => {
+    const f = makeTrack()
+    const at = f.sections.find((s) => s.label === 'drop') ?? f.sections[0]!
+    const profile = { ...at.profile, percussiveness, brightness: 0.17, density: 0.15 }
+    return {
+      ...f,
+      energy: { ...f.energy, score: 8.4 },
+      sections: [...f.sections.filter((s) => s !== at), { ...at, label: 'drop' as const, profile }],
+    }
+  }
+
+  it('runs from the calmest to the most intense track of the set', () => {
+    const energy = relativeEnergy([0.36, 0.42, 0.48].map(hitting))
+    expect(energy[0]).toBeLessThan(0.1)
+    expect(energy[1]).toBeCloseTo(0.5, 1)
+    expect(energy[2]).toBeGreaterThan(0.9)
+  })
+
+  it('does not blow up small differences between similar tracks', () => {
+    const energy = relativeEnergy([0.42, 0.425].map(hitting))
+    expect(energy[1]! - energy[0]!).toBeLessThan(0.2)
+  })
+
+  it('makes a warm-up climb even when every track is equally loud', () => {
+    const tracks = [0.46, 0.37, 0.49, 0.4, 0.43, 0.34].map((p, i) => ({
+      id: String(i),
+      features: hitting(p),
+    }))
+    const { energies } = optimizeSet(tracks, { arc: 'warmup' })
+    const half = (from: number) => energies.slice(from, from + 3).reduce((a, b) => a + b, 0)
+    expect(half(3)).toBeGreaterThan(half(0) + 1)
   })
 })

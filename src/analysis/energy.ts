@@ -2,7 +2,7 @@ import { rms } from './dsp'
 import type { EnergyFeatures } from './feature-schema'
 
 // Engine-agnostic energy analysis (pure DSP). The curve is per-track normalized
-// (shape); the score is absolute loudness (comparable across tracks).
+// (shape); the score is absolute loudness.
 
 export const DEFAULT_HOP_SEC = 0.25
 
@@ -28,8 +28,8 @@ export function energyCurve(
 }
 
 /**
- * Absolute energy on a 1–10 scale from overall loudness (dBFS). The mapping range
- * (−30…−6 dBFS → 1…10) is a v1 heuristic; Chunk 2.4 tunes it against references.
+ * Overall loudness on a 1–10 scale (−30…−6 dBFS). One ingredient of how intense a
+ * track feels; track-energy.ts combines it with the rest.
  */
 export function energyScore(mono: Float32Array): number {
   const overall = rms(mono)

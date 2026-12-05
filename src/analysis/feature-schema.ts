@@ -38,7 +38,7 @@ export interface EnergyFeatures {
   curve: number[]
   /** Seconds between successive curve samples. */
   hopSec: number
-  /** Absolute energy on a 1–10 scale (loudness-based, comparable across tracks). */
+  /** Loudness on a 1–10 scale. For how intense a track feels, see track-energy.ts. */
   score: number
 }
 

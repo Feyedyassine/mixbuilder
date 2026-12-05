@@ -20,7 +20,7 @@ export function buildSharedSet(
     arc: set.arc,
     flow: round(clamp(set.totalScore, 0, 1), 3),
     transitions: set.transitions.map((t) => round(clamp(t.score.total, 0, 1), 3)),
-    tracks: set.order.map((t) => {
+    tracks: set.order.map((t, i) => {
       const d = displayById.get(t.id)
       const title = (d?.title || d?.fileName || 'Untitled').trim().slice(0, 200) || 'Untitled'
       const artist = d?.artist?.trim().slice(0, 200)
@@ -30,7 +30,7 @@ export function buildSharedSet(
         ...(artist ? { artist } : {}),
         bpm: round(clamp(t.features.tempo.bpm, 40, 250), 1),
         camelot: t.features.key.camelot,
-        energy: round(clamp(t.features.energy.score, 0, 10), 1),
+        energy: round(clamp(set.energies[i]! * 10, 0, 10), 1),
       }
     }),
   }

@@ -1,4 +1,5 @@
 import type { TrackFeatures } from '@/analysis/feature-schema'
+import { trackEnergy } from '@/analysis/track-energy'
 import { introSection, outroSection, scoreTransition, type TransitionScore } from './scoring'
 import { DEFAULT_WEIGHTS, type ScoringWeights } from './weights'
 import { ARC_PRESETS, type ArcName, type ArcPreset } from './arc'
@@ -56,6 +57,8 @@ export interface SequencedSet {
   /** Full optimizer objective (transition + arc − monotony); for comparison/telemetry. */
   objectiveScore: number
   arc: ArcName
+  /** Each track's energy on the arc's scale (see `relativeEnergy`), in set order. */
+  energies: number[]
 }
 
 // ── seeded RNG (mulberry32) — deterministic given a seed ──────────────────────
@@ -67,6 +70,27 @@ function mulberry32(seed: number): () => number {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296
   }
+}
+
+/** Energy gap (of 10) below which tracks count as alike, so noise isn't blown up. */
+const MIN_ENERGY_SPAN = 3
+
+/**
+ * Where each track sits between the calmest (0) and the most intense (1) of these
+ * tracks. Arcs are drawn on this scale: what's "high" depends on the music at hand. The
+ * ends are the 5th and 95th percentiles, so one odd track doesn't squash the rest.
+ */
+export function relativeEnergy(tracks: TrackFeatures[]): number[] {
+  const values = tracks.map(trackEnergy)
+  const sorted = [...values].sort((a, b) => a - b)
+  const quantile = (q: number) => {
+    const at = q * (sorted.length - 1)
+    const below = sorted[Math.floor(at)]!
+    return below + (sorted[Math.ceil(at)]! - below) * (at % 1)
+  }
+  const [low, high] = [quantile(0.05), quantile(0.95)]
+  const span = Math.max(high - low, MIN_ENERGY_SPAN)
+  return values.map((v) => Math.min(1, Math.max(0, 0.5 + (v - (low + high) / 2) / span)))
 }
 
 interface Context {
@@ -115,7 +139,7 @@ function buildContext(
     tracks,
     n,
     scoreMatrix,
-    energy: tracks.map((t) => t.features.energy.score / 10),
+    energy: relativeEnergy(tracks.map((t) => t.features)),
     bpmNorm: bpms.map((b) => (b - bpmMin) / span),
     camelot: tracks.map((t) => t.features.key.camelot),
     texture: tracks.map((t) => trackTexture(t.features)),
@@ -304,6 +328,7 @@ function assemble(
     totalScore,
     objectiveScore: objective(order, ctx),
     arc: arcName,
+    energies: order.map((i) => ctx.energy[i]!),
   }
 }
 
@@ -355,7 +380,14 @@ export function sequenceInOrder(
   const arcName = options.arc ?? 'journey'
   const weights = options.weights ?? DEFAULT_WEIGHTS
   if (tracks.length === 0) {
-    return { order: [], transitions: [], totalScore: 0, objectiveScore: 0, arc: arcName }
+    return {
+      order: [],
+      transitions: [],
+      totalScore: 0,
+      objectiveScore: 0,
+      arc: arcName,
+      energies: [],
+    }
   }
   const ctx = buildContext(tracks, ARC_PRESETS[arcName], weights, DEFAULT_OBJECTIVE_WEIGHTS)
   return assemble(

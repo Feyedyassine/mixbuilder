@@ -4,6 +4,7 @@ import { ingestFiles } from '@/ingestion/ingest'
 import type { TrackFile } from '@/ingestion/types'
 import { analyzeWithCache } from '@/analysis/cached-analysis'
 import type { TrackFeatures } from '@/analysis/feature-schema'
+import { trackEnergy } from '@/analysis/track-energy'
 import { defaultPoolSize } from '@/analysis/worker-pool'
 import { runWithConcurrency } from '@/lib/concurrency'
 import { trackEvent } from '@/lib/analytics'
@@ -220,7 +221,7 @@ export default function BpmKeyFinder() {
 
 function ResultCells({ features }: { features: TrackFeatures }) {
   const musicalKey = formatMusicalKey(features.key)
-  const energy = Math.max(0, Math.min(10, features.energy.score))
+  const energy = trackEnergy(features)
   return (
     <>
       <div className="flex items-center gap-1.5">
