@@ -55,7 +55,13 @@ import { downloadText, safeFileStem } from '@/export/download'
 import BenchList, { type BenchRow } from '@/ui/BenchList'
 import BuilderBar from '@/ui/BuilderBar'
 import Hero from '@/ui/Hero'
-import { Popover, RemoveButton, TrackCore, type Correction } from '@/ui/builder-parts'
+import {
+  Popover,
+  RemoveButton,
+  TrackCore,
+  type Correction,
+  type PreviewState,
+} from '@/ui/builder-parts'
 import type { TipTrack } from '@/ui/graph-tools'
 import { bpmRangeOf, dotsOf, previewOf } from '@/ui/plan-preview'
 import SetGraph from '@/ui/SetGraph'
@@ -63,7 +69,7 @@ import SetList, { type SetRow } from '@/ui/SetList'
 import { ui } from '@/ui/styles'
 import { SectionLegend } from '@/ui/track-visuals'
 import VarietyNote from '@/ui/VarietyNote'
-import { playJunction, type PreviewHandle } from '@/ui/junction-preview'
+import { playMix, type MixPlayback } from '@/audio/mix-player'
 import { trackEvent } from '@/lib/analytics'
 import { registerTrackReceiver } from '@/state/track-handoff'
 import ExportPanel, { type ExportKind } from '@/ui/ExportPanel'
@@ -143,7 +149,9 @@ export default function SetBuilder({
   const [opened, setOpened] = useState<{ needed: string[]; knownIds: Set<string> } | null>(null)
   const openedRef = useRef(opened)
   const [reconnect, setReconnect] = useState(PICK_FOLDER)
-  const previewRef = useRef<PreviewHandle | null>(null)
+  // The mix being previewed: which transition, and whether it's loading or playing.
+  const [previewing, setPreviewing] = useState<{ to: string; state: PreviewState } | null>(null)
+  const previewRef = useRef<MixPlayback | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const sets = useSavedSets()
   const { registerReceiver } = sets
@@ -271,7 +279,6 @@ export default function SetBuilder({
 
   // ── effects ───────────────────────────────────────────────────────────────
   useEffect(() => disposeAnalysisPool, [])
-  useEffect(() => () => previewRef.current?.stop(), [])
 
   // Tell the shell whether we're past the empty landing (moves the wordmark to
   // the header). setState-in-effect is intentional here — it syncs a layout flag.
@@ -721,19 +728,46 @@ export default function SetBuilder({
     trackEvent('set_graph_used', { action: 'go_to_track' })
   }
 
-  const previewJunction = (info: TransitionInfo) => {
+  const stopPreview = useCallback(() => {
     previewRef.current?.stop()
-    const from = files.get(info.fromId)?.file
-    const to = files.get(info.toId)?.file
+    previewRef.current = null
+    setPreviewing(null)
+  }, [])
+
+  /** Play the mix into a track; the same button stops it. */
+  const previewJunction = (info: TransitionInfo) => {
+    const playing = previewing?.to === info.toId
+    stopPreview()
+    if (playing) return
+    const [from, to] = [info.fromId, info.toId].map((id) => {
+      const file = files.get(id)?.file
+      const features = featuresOf(id)
+      return file && features ? { file, features } : null
+    })
     if (!from || !to) return
-    trackEvent('transition_previewed')
-    previewRef.current = playJunction(
-      from,
-      info.mixPoint.fromStartSec,
-      to,
-      info.mixPoint.toStartSec,
+    const playback = playMix(from, to)
+    previewRef.current = playback
+    setPreviewing({ to: info.toId, state: { phase: 'loading' } })
+    const current = () => previewRef.current === playback
+    playback.started.then(
+      (started) => {
+        if (!started || !current()) return
+        setPreviewing({ to: info.toId, state: { phase: 'playing', seconds: started.seconds } })
+        trackEvent('transition_previewed', { synced: started.synced })
+      },
+      () => {
+        if (!current()) return
+        stopPreview()
+        setNotice({ text: 'Couldn’t play this mix. Is the file still there?' })
+      },
     )
+    void playback.ended.then(() => {
+      if (current()) stopPreview()
+    })
   }
+
+  // A preview is of the order it was started in.
+  useEffect(() => stopPreview, [edit.order, stopPreview])
 
   const exportAs = (kind: ExportKind, folder: MusicFolder | null) => {
     if (!built) return
@@ -835,6 +869,7 @@ export default function SetBuilder({
       pinned: edit.pinned.includes(id),
       transition,
       canPreview: !!transition && files.has(transition.fromId) && files.has(transition.toId),
+      ...(previewing?.to === id ? { preview: previewing.state } : {}),
     }
   })
   const benchRows = reserveIds

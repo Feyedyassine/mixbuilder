@@ -56,6 +56,21 @@
   user-select: none;
 }
 
+/* ── Mix preview progress (src/ui/builder-parts.tsx) ─────────────────────── */
+@keyframes preview-progress {
+  from {
+    width: 0;
+  }
+  to {
+    width: 100%;
+  }
+}
+.preview-progress {
+  animation-name: preview-progress;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
 /* ── Camelot wheel (src/ui/CamelotWheel.tsx) ─────────────────────────────── */
 @keyframes wheel-in {
   from {

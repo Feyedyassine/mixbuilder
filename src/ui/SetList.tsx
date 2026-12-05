@@ -7,6 +7,7 @@ import {
   TrackCore,
   TransitionConnector,
   type Correction,
+  type PreviewState,
 } from '@/ui/builder-parts'
 import EditableValue from '@/ui/EditableValue'
 import { useDragReorder } from '@/ui/use-drag-reorder'
@@ -26,6 +27,8 @@ export interface SetRow {
   /** The mix into this track from the one before. */
   transition?: TransitionInfo
   canPreview: boolean
+  /** The preview of the mix into this track, while it loads or plays. */
+  preview?: PreviewState
 }
 
 export default function SetList({
@@ -67,6 +70,7 @@ export default function SetList({
                 onToggle={() => setOpenJunction(openJunction === r.id ? null : r.id)}
                 canPreview={r.canPreview}
                 onPreview={() => onPreview(r.transition!)}
+                preview={r.preview}
               />
             )}
             <div

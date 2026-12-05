@@ -50,6 +50,10 @@ vi.mock('@/analysis/analysis-service', () => ({
   disposeAnalysisPool: vi.fn(),
 }))
 
+// Real audio needs a browser; here a preview is a promise the test controls.
+const mixes = vi.hoisted(() => ({ play: vi.fn() }))
+vi.mock('@/audio/mix-player', () => ({ playMix: mixes.play }))
+
 const NAMES = ['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo']
 const features = (i: number) =>
   makeTrack({ bpm: 120 + i * 2, camelot: `${(i % 12) + 1}A` }) as TrackFeatures
@@ -413,6 +417,60 @@ describe('variety', () => {
     click(/Build set/)
     await waitFor(() => expect(service.describe).toHaveBeenCalledTimes(5))
     expect(screen.queryByLabelText(/^Variety/)).toBeNull()
+  })
+})
+
+describe('previews', () => {
+  const playback = () => {
+    let start: (s: { seconds: number; synced: boolean } | null) => void = () => {}
+    let end = () => {}
+    const p = {
+      started: new Promise<{ seconds: number; synced: boolean } | null>((r) => (start = r)),
+      ended: new Promise<void>((r) => (end = r)),
+      stop: vi.fn(() => end()),
+    }
+    return { p, start: (s = { seconds: 16, synced: true }) => start(s), end: () => end() }
+  }
+  const buttons = () =>
+    screen.queryAllByRole('button', { name: /^(Preview transition|Stop preview)$/ })
+
+  it('plays the mix, shows it, and stops it with the same button', async () => {
+    const first = playback()
+    mixes.play.mockReset().mockReturnValue(first.p)
+    fireEvent.click(buttons()[0]!)
+    expect(mixes.play).toHaveBeenCalledTimes(1)
+    const [from, to] = mixes.play.mock.calls[0]!
+    expect([from.file.name, to.file.name]).toEqual([`${setOrder()[0]}.mp3`, `${setOrder()[1]}.mp3`])
+    expect(buttons()[0]).toHaveAccessibleName('Stop preview')
+    await act(async () => first.start())
+    expect(document.querySelector('.preview-progress')).toHaveStyle({ animationDuration: '16s' })
+    fireEvent.click(buttons()[0]!)
+    expect(first.p.stop).toHaveBeenCalled()
+    expect(buttons()[0]).toHaveAccessibleName('Preview transition')
+  })
+
+  it('goes back to ▶ when the mix ends, and one preview replaces another', async () => {
+    const [one, two] = [playback(), playback()]
+    mixes.play.mockReset().mockReturnValueOnce(one.p).mockReturnValueOnce(two.p)
+    fireEvent.click(buttons()[0]!)
+    fireEvent.click(buttons()[1]!)
+    expect(one.p.stop).toHaveBeenCalled()
+    expect(buttons().map((b) => b.getAttribute('aria-label'))).toEqual([
+      'Preview transition',
+      'Stop preview',
+      'Preview transition',
+      'Preview transition',
+    ])
+    await act(async () => two.end())
+    expect(buttons().every((b) => b.getAttribute('aria-label') === 'Preview transition')).toBe(true)
+  })
+
+  it('stops when the order changes', () => {
+    const one = playback()
+    mixes.play.mockReset().mockReturnValue(one.p)
+    fireEvent.click(buttons()[0]!)
+    moveTo(setOrder()[4]!, 1)
+    expect(one.p.stop).toHaveBeenCalled()
   })
 })
 

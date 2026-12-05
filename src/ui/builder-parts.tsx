@@ -122,24 +122,39 @@ export function TrackCore({
   )
 }
 
+/** A preview being prepared or played, and for how long it plays. */
+export interface PreviewState {
+  phase: 'loading' | 'playing'
+  seconds?: number
+}
+
+function PreviewIcon({ state }: { state?: PreviewState }) {
+  if (!state) return <path d="M8 5v14l11-7z" />
+  return <rect x="6" y="6" width="12" height="12" rx="1.5" />
+}
+
 export function TransitionConnector({
   info,
   open,
   onToggle,
   canPreview,
   onPreview,
+  preview,
 }: {
   info: TransitionInfo
   open: boolean
   onToggle: () => void
   canPreview: boolean
+  /** Starts the preview, or stops it while it plays. */
   onPreview: () => void
+  preview?: PreviewState
 }) {
+  const label = preview ? 'Stop preview' : 'Preview transition'
   const pct = Math.round(info.score.total * 100)
   const color =
     info.score.total >= 0.75 ? '#34d399' : info.score.total >= 0.5 ? '#f5a623' : '#f87171'
   return (
-    <div className="bg-neutral-950/40">
+    <div className="relative bg-neutral-950/40">
       <div className="flex items-center gap-2 px-3 py-1 pl-10 text-xs text-neutral-500">
         <span className="text-neutral-700">↓</span>
         <span className="font-mono tabular-nums" style={{ color }}>
@@ -156,17 +171,29 @@ export function TransitionConnector({
         {canPreview && !open && (
           <button
             onClick={onPreview}
-            className="text-neutral-500 hover:text-neutral-200"
-            title="Hear the outro → intro blend"
-            aria-label="Preview transition"
+            aria-label={label}
+            aria-pressed={!!preview}
+            title={preview ? 'Stop' : 'Hear the mix, in time'}
+            className={`-my-1 rounded p-1 transition ${
+              preview ? 'text-signal-500' : 'text-neutral-500 hover:text-neutral-200'
+            } ${preview?.phase === 'loading' ? 'animate-pulse' : ''}`}
           >
-            ▶
+            <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="currentColor" aria-hidden>
+              <PreviewIcon state={preview} />
+            </svg>
           </button>
         )}
         <button onClick={onToggle} className="ml-auto text-neutral-600 hover:text-neutral-300">
           {open ? 'hide' : 'details'}
         </button>
       </div>
+      {preview?.phase === 'playing' && preview.seconds && (
+        <span
+          aria-hidden
+          className="preview-progress absolute bottom-0 left-0 h-0.5 bg-signal-500"
+          style={{ animationDuration: `${preview.seconds}s` }}
+        />
+      )}
       {open && (
         <div className="flex items-center gap-4 px-3 pb-3 pl-10">
           <div className="grid flex-1 grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs text-neutral-400">
@@ -184,12 +211,20 @@ export function TransitionConnector({
           {canPreview && (
             <button
               onClick={onPreview}
-              className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-signal-500 text-neutral-950 shadow-lg transition hover:scale-105 hover:bg-signal-400"
-              title="Hear the outro → intro blend"
-              aria-label="Preview transition"
+              aria-label={label}
+              aria-pressed={!!preview}
+              title={preview ? 'Stop' : 'Hear the mix, in time'}
+              className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-signal-500 text-neutral-950 shadow-lg transition hover:scale-105 hover:bg-signal-400 ${
+                preview?.phase === 'loading' ? 'animate-pulse' : ''
+              }`}
             >
-              <svg viewBox="0 0 24 24" className="ml-0.5 h-6 w-6" fill="currentColor">
-                <path d="M8 5v14l11-7z" />
+              <svg
+                viewBox="0 0 24 24"
+                className={`h-6 w-6 ${preview ? '' : 'ml-0.5'}`}
+                fill="currentColor"
+                aria-hidden
+              >
+                <PreviewIcon state={preview} />
               </svg>
             </button>
           )}
