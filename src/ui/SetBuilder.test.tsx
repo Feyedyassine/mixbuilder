@@ -46,7 +46,7 @@ vi.mock('@/storage/idb-cache', () => ({
 const service = vi.hoisted(() => ({ describe: vi.fn() }))
 vi.mock('@/analysis/analysis-service', () => ({
   analyzeAudioFile: vi.fn(),
-  describeAudioFile: service.describe,
+  refreshAudioFile: service.describe,
   disposeAnalysisPool: vi.fn(),
 }))
 
@@ -119,9 +119,13 @@ const moveTo = (track: string, position: number) =>
   retype(new RegExp(`^Position of ${track}:`), String(position))
 
 beforeEach(() => {
-  service.describe.mockReset().mockImplementation(async (file: File) => ({
-    tone: [0, 0, 0],
-    rhythm: NAMES.map((n) => (file.name.startsWith(n) ? 2 : 0)),
+  service.describe.mockReset().mockImplementation(async (file: File, f: TrackFeatures) => ({
+    sections: f.sections,
+    sectionsVersion: 2,
+    character: {
+      tone: [0, 0, 0],
+      rhythm: NAMES.map((n) => (file.name.startsWith(n) ? 2 : 0)),
+    },
   }))
   renderBuilder()
   addFiles(NAMES)

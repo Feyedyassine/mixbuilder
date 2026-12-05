@@ -1,7 +1,7 @@
 import * as Comlink from 'comlink'
 import { AnalysisWorkerPool } from './worker-pool'
 import { decodeToMono } from './decode'
-import type { TrackCharacter, TrackFeatures } from './feature-schema'
+import type { TrackFeatures } from './feature-schema'
 
 // Shared analysis entry point for the app: decode on the main thread, then hand
 // the mono signal to the worker pool. The pool (and its WASM) is created lazily
@@ -24,11 +24,11 @@ export async function analyzeAudioFile(file: File): Promise<TrackFeatures> {
   return getPool().run((api) => api.analyze(Comlink.transfer(mono, [mono.buffer]), sampleRate))
 }
 
-/** Only a track's character, for one whose analysis predates it. */
-export async function describeAudioFile(file: File, bpm: number): Promise<TrackCharacter> {
+/** Bring an older analysis up to date from the track's audio. */
+export async function refreshAudioFile(file: File, features: TrackFeatures) {
   const { mono, sampleRate } = await decodeToMono(await file.arrayBuffer())
   return getPool().run((api) =>
-    api.describe(Comlink.transfer(mono, [mono.buffer]), sampleRate, bpm),
+    api.refresh(Comlink.transfer(mono, [mono.buffer]), sampleRate, features),
   )
 }
 

@@ -1,8 +1,7 @@
 import * as Comlink from 'comlink'
 import Essentia from 'essentia.js/dist/essentia.js-core.es.js'
-import { describeCharacter } from './character'
 import { EssentiaAnalyzer } from './essentia-analyzer'
-import type { TrackCharacter, TrackFeatures } from './feature-schema'
+import type { TrackFeatures } from './feature-schema'
 
 // One Essentia instance + analyzer per worker, initialized lazily on first use.
 // The essentia.js imports are dynamic so Vite splits them into the worker chunk —
@@ -41,9 +40,10 @@ const api = {
     return analyzer.analyze(mono, sampleRate)
   },
 
-  /** Just the character, for tracks analyzed before it was part of the analysis. */
-  describe(mono: Float32Array, sampleRate: number, bpm: number): TrackCharacter {
-    return describeCharacter(mono, sampleRate, bpm)
+  /** What an older analysis lacks: the character, and sections found the current way. */
+  async refresh(mono: Float32Array, sampleRate: number, features: TrackFeatures) {
+    const { analyzer } = await getAnalyzer()
+    return analyzer.refresh(mono, sampleRate, features)
   },
 
   /** Root mean square of a mono signal (kept as a lightweight smoke check). */

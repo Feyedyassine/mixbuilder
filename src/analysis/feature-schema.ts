@@ -92,4 +92,16 @@ export interface TrackFeatures {
   sections: Section[]
   /** Missing on tracks analyzed before it existed; added once their file is at hand. */
   character?: TrackCharacter
+  /**
+   * How the intro and outro were found: 2 is by the arrangement, in phrases (phrase-ends.ts).
+   * Absent on older analyses, which are redone once their file is at hand.
+   */
+  sectionsVersion?: number
 }
+
+/** The newest way of finding sections; analyses older than this get redone. */
+export const SECTIONS_VERSION = 2
+
+/** Whether a stored analysis lacks something newer analyses have. */
+export const needsRefresh = (f: TrackFeatures) =>
+  !f.character || (f.sectionsVersion ?? 1) < SECTIONS_VERSION

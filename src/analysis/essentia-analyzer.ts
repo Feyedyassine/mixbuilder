@@ -1,7 +1,14 @@
 import type Essentia from 'essentia.js/dist/essentia.js-core.es.js'
 import type { EssentiaVector } from 'essentia.js/dist/essentia.js-core.es.js'
 import type { Analyzer } from './analyzer'
-import { FEATURE_SCHEMA_VERSION, type Section, type TrackFeatures } from './feature-schema'
+import {
+  FEATURE_SCHEMA_VERSION,
+  SECTIONS_VERSION,
+  type Section,
+  type TrackCharacter,
+  type TrackFeatures,
+} from './feature-schema'
+import { phraseEnds } from './phrase-ends'
 import { toCamelot } from './camelot'
 import { describeCharacter } from './character'
 import { analyzeEnergy } from './energy'
@@ -57,7 +64,7 @@ export class EssentiaAnalyzer implements Analyzer {
     }
 
     const { energy, spikesSec } = analyzeEnergy(mono, sampleRate)
-    const sections = this.analyzeSections(mono, sampleRate, energy, tempo.beatsSec, durationSec)
+    const sections = this.analyzeSections(mono, sampleRate, energy, tempo, durationSec)
 
     return {
       schemaVersion: FEATURE_SCHEMA_VERSION,
@@ -68,7 +75,24 @@ export class EssentiaAnalyzer implements Analyzer {
       energy,
       spikesSec,
       sections,
+      sectionsVersion: SECTIONS_VERSION,
       character: describeCharacter(mono, sampleRate, tempo.bpm),
+    }
+  }
+
+  /**
+   * Bring an older analysis up to date from its audio: what it lacks of the character,
+   * and its sections found the current way.
+   */
+  refresh(
+    mono: Float32Array,
+    sampleRate: number,
+    f: TrackFeatures,
+  ): { sections: Section[]; sectionsVersion: number; character: TrackCharacter } {
+    return {
+      sections: this.analyzeSections(mono, sampleRate, f.energy, f.tempo, f.durationSec),
+      sectionsVersion: SECTIONS_VERSION,
+      character: f.character ?? describeCharacter(mono, sampleRate, f.tempo.bpm),
     }
   }
 
@@ -76,10 +100,15 @@ export class EssentiaAnalyzer implements Analyzer {
     mono: Float32Array,
     sampleRate: number,
     energy: { curve: number[]; hopSec: number },
-    beatsSec: number[],
+    tempo: { bpm: number; beatsSec: number[] },
     durationSec: number,
   ): Section[] {
-    const spans = segmentStructure(energy.curve, energy.hopSec, beatsSec, durationSec)
+    const spans = phraseEnds(
+      segmentStructure(energy.curve, energy.hopSec, tempo.beatsSec, durationSec),
+      mono,
+      sampleRate,
+      tempo.bpm,
+    )
     const spectral = spectralFrames(this.essentia, mono, sampleRate)
     return spans.map((span) => ({
       ...span,

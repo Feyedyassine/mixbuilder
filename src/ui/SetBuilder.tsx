@@ -11,8 +11,8 @@ import { findInFolder, openLinked } from '@/ingestion/reconnect'
 import { ingestFiles, type IngestProgress } from '@/ingestion/ingest'
 import type { TrackFile } from '@/ingestion/types'
 import { disposeAnalysisPool } from '@/analysis/analysis-service'
-import { addCharacter, analyzeWithCache } from '@/analysis/cached-analysis'
-import type { TrackFeatures } from '@/analysis/feature-schema'
+import { analyzeWithCache, refreshStored } from '@/analysis/cached-analysis'
+import { needsRefresh, type TrackFeatures } from '@/analysis/feature-schema'
 import { defaultPoolSize } from '@/analysis/worker-pool'
 import { runWithConcurrency } from '@/lib/concurrency'
 import { useSavedSets } from '@/state/saved-sets'
@@ -459,9 +459,9 @@ export default function SetBuilder({
     })()
   }, [opened, attachFiles])
 
-  // Tracks of the set analyzed before variety existed get what it needs in the background,
-  // as long as nothing else is going on. Three at a time on computers; a decoded track
-  // takes a lot of memory, so phones do one.
+  // Tracks of the set analyzed by an older version get what's new (variety, intros and
+  // outros by the arrangement) in the background, as long as nothing else is going on.
+  // Three at a time on computers; a decoded track takes a lot of memory, so phones do one.
   const describing = useRef(0)
   const described = useRef(new Set<string>())
   const [describeRound, setDescribeRound] = useState(0)
@@ -471,18 +471,18 @@ export default function SetBuilder({
     const waiting = (edit.order ?? [])
       .filter((id) => {
         const a = analyses[id]
-        return isFeatures(a) && !a.character && !described.current.has(id)
+        return isFeatures(a) && needsRefresh(a) && !described.current.has(id)
       })
       .flatMap((id) => files.get(id) ?? [])
     for (const { file, contentHash: id } of waiting.slice(0, atOnce - describing.current)) {
       describing.current += 1
       described.current.add(id)
-      void addCharacter(file, id)
-        .then((character) => {
-          if (!character) return
+      void refreshStored(file, id)
+        .then((parts) => {
+          if (!parts) return
           setAnalyses((p) => {
             const a = p[id]
-            return isFeatures(a) ? { ...p, [id]: { ...a, character } } : p
+            return isFeatures(a) ? { ...p, [id]: { ...a, ...parts } } : p
           })
         })
         .catch(() => {})
