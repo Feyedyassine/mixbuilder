@@ -4,7 +4,6 @@ import { ingestFiles } from '@/ingestion/ingest'
 import type { TrackFile } from '@/ingestion/types'
 import { analyzeWithCache } from '@/analysis/cached-analysis'
 import type { TrackFeatures } from '@/analysis/feature-schema'
-import { trackEnergy } from '@/analysis/track-energy'
 import { defaultPoolSize } from '@/analysis/worker-pool'
 import { runWithConcurrency } from '@/lib/concurrency'
 import { trackEvent } from '@/lib/analytics'
@@ -12,7 +11,7 @@ import { WHEEL_PATH, linkHandler, navigate } from '@/lib/navigate'
 import { handOffTracks } from '@/state/track-handoff'
 import { formatMusicalKey, formatTime } from '@/export/format'
 import { finderResultsText } from '@/tools/finder-text'
-import { KeyChip, TrackCover } from '@/ui/track-visuals'
+import { EnergyValue, KeyChip, TrackCover } from '@/ui/track-visuals'
 
 // /tools/bpm-key-finder — one job: tempo + key for the tracks you add. Same
 // engine and cache as the builder; "Build a set" hands the analyzed tracks over
@@ -221,7 +220,6 @@ export default function BpmKeyFinder() {
 
 function ResultCells({ features }: { features: TrackFeatures }) {
   const musicalKey = formatMusicalKey(features.key)
-  const energy = trackEnergy(features)
   return (
     <>
       <div className="flex items-center gap-1.5">
@@ -232,11 +230,8 @@ function ResultCells({ features }: { features: TrackFeatures }) {
         {features.tempo.bpm.toFixed(0)}
         <span className="ml-0.5 text-[9px] text-neutral-600">bpm</span>
       </span>
-      <span
-        className="hidden h-1.5 w-12 shrink-0 overflow-hidden rounded bg-neutral-800 sm:block"
-        title={`Energy ${energy.toFixed(1)}/10`}
-      >
-        <span className="block h-full bg-signal-500" style={{ width: `${energy * 10}%` }} />
+      <span className="hidden w-14 shrink-0 sm:block">
+        <EnergyValue features={features} />
       </span>
       <span className="hidden w-10 shrink-0 text-right font-mono text-xs tabular-nums text-neutral-500 sm:block">
         {formatTime(features.durationSec)}

@@ -3,7 +3,7 @@ import { parseKeyInput } from '@/analysis/camelot'
 import type { TrackFeatures } from '@/analysis/feature-schema'
 import type { TransitionInfo } from '@/sequencing/sequencer'
 import EditableValue from '@/ui/EditableValue'
-import { KeyChip, SectionWaveform, TrackCover } from '@/ui/track-visuals'
+import { EnergyValue, KeyChip, SectionWaveform, TrackCover } from '@/ui/track-visuals'
 
 // Building blocks for the builder's track lists: the shared row content, the
 // junction between two tracks, and the small buttons on a row.
@@ -20,8 +20,8 @@ const parseBpm = (text: string) => {
 }
 
 /**
- * Cover, title, artist, key and BPM. With `onCorrect`, key and BPM can be clicked and
- * retyped. Phones put key, BPM and artist under the title, so the title gets the width.
+ * Cover, title, artist, key, BPM and energy. With `onCorrect`, key and BPM can be clicked and
+ * retyped. Phones put the values and the artist under the title, so the title gets the width.
  */
 export function TrackCore({
   cover,
@@ -75,7 +75,7 @@ export function TrackCore({
           )}
         </div>
         {features && (
-          <div className="mt-0.5 flex items-center gap-2 sm:mt-0 sm:gap-3">
+          <div className="mt-0.5 flex items-center gap-x-2 gap-y-1 max-[374px]:flex-wrap sm:mt-0 sm:gap-3">
             <div className="hidden sm:block">
               <SectionWaveform track={features} width={150} height={28} />
             </div>
@@ -109,6 +109,9 @@ export function TrackCore({
                 {bpm}
               </>
             )}
+            <span className="sm:w-14">
+              <EnergyValue features={features} />
+            </span>
             {artist && (
               <span className="min-w-0 truncate text-xs text-neutral-500 sm:hidden">{artist}</span>
             )}

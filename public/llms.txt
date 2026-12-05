@@ -10,7 +10,7 @@ Source code (AGPL-3.0): https://github.com/Feyedyassine/mixbuilder
 
 ## What it does
 
-- Analyzes tracks locally in the browser (WebAssembly, powered by Essentia.js): BPM, key in Camelot notation, energy curve, and song structure (intro, body, outro).
+- Analyzes tracks locally in the browser (WebAssembly, powered by Essentia.js): BPM, key in Camelot notation, energy from 1 to 10, and song structure (intro, body, outro).
 - Sequences the tracks into a set by scoring every transition on key compatibility (Camelot wheel), tempo difference, energy flow and bass clashes.
 - Lets you draw the set's energy curve by dragging points, starting from Warm-up (builds steadily), Peak-time (high energy throughout), Journey (rises to a late peak, then eases down) or Flat (steady). Shows what your tracks can do behind the curve, live.
 - Makes a set of a chosen length (e.g. 90 minutes) by picking the tracks that fit best, or uses all tracks.

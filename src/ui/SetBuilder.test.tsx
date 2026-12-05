@@ -223,6 +223,10 @@ describe('editing a set', () => {
     expect(setOrder()).toEqual(before)
   })
 
+  it('shows each track’s energy next to its key and BPM', () => {
+    for (const track of setOrder()) expect(row(track)).toHaveTextContent(/bpm(10|[1-9])energy/)
+  })
+
   it('holds on to a typo instead of saving it', () => {
     const track = setOrder()[0]!
     const field = retype(new RegExp(`^Correct key of ${track}`), '13Z')

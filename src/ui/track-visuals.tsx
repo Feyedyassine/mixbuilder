@@ -1,4 +1,5 @@
 import type { SectionLabel, TrackFeatures } from '@/analysis/feature-schema'
+import { trackEnergy } from '@/analysis/track-energy'
 import { curveAt, type CurvePoint } from '@/sequencing/arc'
 import { areaPath, linePath, pointsToArea, pointsToLine, scalePoints } from './chart-utils'
 import { SECTION_COLORS, camelotColor, camelotColorMuted } from './colors'
@@ -122,6 +123,26 @@ export function KeyChip({ camelot, musicalKey }: { camelot: string; musicalKey?:
       title={musicalKey}
     >
       {camelot || '—'}
+    </span>
+  )
+}
+
+/** How intense a track is, 1–10, with a bar to compare tracks at a glance. */
+export function EnergyValue({ features }: { features: TrackFeatures }) {
+  const energy = trackEnergy(features)
+  const shown = Math.max(1, Math.round(energy))
+  return (
+    <span
+      className="inline-flex shrink-0 flex-col gap-0.5 font-mono text-xs tabular-nums text-neutral-300 sm:text-sm"
+      title={`Energy ${energy.toFixed(1)} of 10, from drums, brightness, bass and loudness`}
+    >
+      <span className="leading-none">
+        {shown}
+        <span className="ml-0.5 text-[9px] text-neutral-500">energy</span>
+      </span>
+      <span className="h-0.5 w-full overflow-hidden rounded bg-neutral-800" aria-hidden>
+        <span className="block h-full bg-signal-500" style={{ width: `${energy * 10}%` }} />
+      </span>
     </span>
   )
 }
