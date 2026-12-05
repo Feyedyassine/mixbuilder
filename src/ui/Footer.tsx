@@ -1,4 +1,5 @@
 import { OPEN_CONSENT_EVENT, analyticsEnabled } from '@/lib/analytics'
+import { TIP_URL, tipClicked } from '@/lib/tip'
 
 export default function Footer() {
   return (
@@ -21,6 +22,15 @@ export default function Footer() {
           className="transition hover:text-neutral-300"
         >
           Source
+        </a>
+        <a
+          href={TIP_URL}
+          target="_blank"
+          rel="noreferrer"
+          onClick={() => tipClicked('footer')}
+          className="text-signal-500 transition hover:text-signal-400"
+        >
+          Buy me a coffee ☕
         </a>
         {analyticsEnabled() && (
           <button

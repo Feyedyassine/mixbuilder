@@ -39,6 +39,20 @@ describe('ExportPanel', () => {
     expect(screen.getByRole('status')).toHaveTextContent(/your “Techno” folder/)
   })
 
+  it('offers a coffee once the set is downloaded, and counts the click', () => {
+    const gtag = vi.fn()
+    Object.assign(window, { gtag })
+    setup()
+    expect(screen.queryByRole('link', { name: /coffee/ })).toBeNull()
+    click(/M3U8/)
+    const tip = screen.getByRole('link', { name: /Buy me a coffee/ })
+    expect(tip).toHaveAttribute('href', 'https://ko-fi.com/mixbuilder')
+    expect(tip).toHaveAttribute('target', '_blank')
+    fireEvent.click(tip)
+    expect(gtag).toHaveBeenCalledWith('event', 'tip_clicked', { from: 'export' })
+    delete (window as { gtag?: unknown }).gtag
+  })
+
   it('asks for the folder before a rekordbox export, then links the files', () => {
     const { onExport } = setup()
     click(/Rekordbox XML/)

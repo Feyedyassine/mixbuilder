@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { parseMusicFolder, type MusicFolder } from '@/export/paths'
 import { loadMusicFolderInput, saveMusicFolderInput } from '@/storage/music-folder'
 import { trackEvent } from '@/lib/analytics'
+import { TIP_URL, tipClicked } from '@/lib/tip'
 
 // Export options. Formats come first and download in one click. Browsers can't see
 // where files live, so a playlist only points at the real files if the user pastes
@@ -110,6 +111,19 @@ export default function ExportPanel({
             Export another format
           </button>
         </div>
+        {/* Right after a set is done is when a thank-you comes most naturally. */}
+        <p className="border-t border-neutral-800 pt-2 text-[11px] text-neutral-500">
+          Enjoyed it?{' '}
+          <a
+            href={TIP_URL}
+            target="_blank"
+            rel="noreferrer"
+            onClick={() => tipClicked('export')}
+            className="text-signal-500 underline underline-offset-2 hover:text-signal-400"
+          >
+            Buy me a coffee ☕
+          </a>
+        </p>
       </div>
     )
   }
